@@ -1,0 +1,4 @@
+#!/bin/sh
+if [ -e $T/locked ]; then echo '{"secure":true,"lastEvent":"secure=true","lastEventAt":"2020-01-01T00:00:00.000Z"}'
+elif [ -e $T/unlockedat ]; then echo "{\"secure\":false,\"lastEvent\":\"unlocked\",\"lastEventAt\":\"$(cat $T/unlockedat)\"}"
+else echo '{"secure":false,"lastEvent":"unlocked","lastEventAt":"2020-01-01T00:00:00.000Z"}'; fi

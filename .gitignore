@@ -1,0 +1,8 @@
+backups/
+__pycache__/
+*.pyc
+*.before-*
+*.bak-*
+burrow/build/
+burrow/core/target/
+burrow/import/

@@ -1,0 +1,1051 @@
+#!/usr/bin/env python3
+"""scenesaver: the snow / fish-tank / burrow idle scene.
+
+  scenesaver start [auto|SCENE] [--idle]       start on every screen (play mode
+                                               unless --idle); SCENE is an id from
+                                               SCENES below (snow, wet, burrow)
+                                               or wallpaper
+  scenesaver stop                              end it
+  scenesaver idle-start                        what the idle service calls: exit 0
+                                               if the scene took the idle or nothing
+                                               is to come up, 1 if the
+                                               old screensaver should run instead
+  scenesaver video-start                       idle while a video plays in a window:
+                                               start round that window if that is on.
+                                               Exit 4 if it is left alone, 3 if
+                                               there is no video, only an app that
+                                               holds the idle timer off
+  scenesaver watching                          exit 0 while a video plays, else 1
+  scenesaver lock-due                          the idle lock deadline passed: stays
+                                               until the scene has locked, and locks
+                                               if it crashed, was killed or hangs.
+                                               Exit 0 when that worked, 1 if there is
+                                               no scene or the lock did not take
+  scenesaver screen-off                        the idle screen-off time: end the
+                                               scene (it locks if that is due) and
+                                               turn every display off
+  scenesaver timeouts                          idle, lock and screen-off times in
+                                               seconds, for battery and mains (JSON)
+  scenesaver status | get | set KEY VALUE      state and settings (JSON)
+
+Settings live in ~/.config/scenesaver/config.json. Screen captures and the
+scene description live in $XDG_RUNTIME_DIR/scenesaver and are removed on exit.
+"""
+
+import datetime
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import traceback
+from bisect import bisect_left, bisect_right
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent.parent
+SHELL_DIR = HERE / "shell"
+CONFIG = Path.home() / ".config/scenesaver/config.json"
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "scenesaver"
+PID = RUNTIME / "pid"
+BURROW = HERE / "burrow/import"    # the built QML module Burrow.qml needs
+SUPPLIES = Path("/sys/class/power_supply")
+
+# Every scene there is. The shell and the bar applet read this list (scene.json,
+# `status`); months are when "auto" picks a scene, none for never.
+SCENES = [
+    {"id": "snow", "label": "Snow", "file": "Snow.qml", "icon": "\uf2dc", "months": [12, 1, 2]},
+    {"id": "wet", "label": "Rain", "file": "Wet.qml", "icon": "\uf043",
+     "months": [3, 4, 5, 6, 7, 8, 9, 10, 11]},
+    {"id": "burrow", "label": "Burrow", "file": "Burrow.qml", "icon": "\uf1e2", "months": []},
+]
+SCENE_IDS = [s["id"] for s in SCENES]
+
+# What the idle can bring up besides a scene.
+OTHERS = [
+    {"id": "wallpaper", "label": "Wallpaper", "file": "Wallpaper.qml", "icon": "\uf03e", "months": []},
+    {"id": "stock", "label": "Old text screensaver", "icon": "\uf120"},
+    {"id": "none", "label": "Nothing", "icon": "\uf05e"},
+]
+SHOWS = ["auto", *SCENE_IDS, *(o["id"] for o in OTHERS)]
+
+# Times are minutes since the last input, 0 for never, except Lit (seconds the
+# lock screen stays on) and batterySleep (minutes after locking).
+DEFAULTS = {
+    "pluggedShow": "auto",    # one of SHOWS
+    "pluggedStart": 5,
+    "pluggedLock": 12,
+    "pluggedOff": 0,
+    "pluggedLit": 900,
+    "batteryShow": "stock",
+    "batteryStart": 2.5,
+    "batteryLock": 4.5,
+    "batteryOff": 0,
+    "batteryLit": 5,
+    "batterySleep": 1,
+    "lockWaits": True,        # a scene up at the lock time plays on, and locks when someone leaves it
+    "overVideo": False,       # start round a video playing in a window; False: nothing starts while one plays
+    "interactiveMinutes": 5,  # minutes after the start before it turns interactive
+    "speed": 1.0,             # how fast it falls, piles up and takes over, not how fast anyone moves (0.25 - 16)
+}
+LIMITS = {
+    "pluggedStart": (0.5, 120), "batteryStart": (0.5, 120),
+    "pluggedLock": (0, 720), "batteryLock": (0, 720),
+    "pluggedOff": (0, 720), "batteryOff": (0, 720),
+    "pluggedLit": (0, 7200), "batteryLit": (0, 7200),
+    "batterySleep": (0, 720),
+    "interactiveMinutes": (0, 120),
+    "speed": (0.25, 16.0),
+}
+RIM = 4       # cells: how deep the top edge of a big shape counts
+CELL = 4  # logical px per edge-grid cell
+# Browsers and players hold the screen awake only while a video plays, so their
+# hold is enough, even with the sound off. Any other app (Claude while it works,
+# a chat) must also be playing sound to count as a video.
+PLAYERS = ("chrom", "brave", "firefox", "librewolf", "zen", "vivaldi", "opera", "msedge",
+           "microsoft-edge", "mpv", "vlc", "celluloid", "totem", "showtime", "haruna", "jellyfin", "plex", "kodi", "stremio",
+           "freetube")
+# Some of these (Plex) never ask to keep the screen awake. While they have sound
+# running they count anyway. Browsers are not in here, nor are games: they do ask,
+# and sound alone says nothing about anybody watching.
+VIDEO_PLAYERS = ("mpv", "vlc", "celluloid", "totem", "showtime", "haruna", "jellyfin", "plex", "kodi", "stremio", "freetube")
+LEFT_ALONE = 4    # exit code of video-start: a crash gives 1, which must not count as this
+GUARD_ASK = 10    # seconds between asking the scene if it still answers (3 misses: it hangs)
+GIVE_WAY = 15     # seconds a scene that must not hold up the lock gets to lock by itself
+LEAVING = 4       # seconds: a scene that locks as it leaves is gone within this
+GUARD_GONE = 15   # seconds the scene may be away while it restarts round a video
+VIDEO_SETTLE = 12  # seconds a video window must stay changed before the scene follows
+
+
+def load_config():
+    cfg = dict(DEFAULTS)
+    try:
+        saved = json.loads(CONFIG.read_text())
+        saved = saved if isinstance(saved, dict) else {}
+    except (OSError, ValueError):
+        saved = {}
+    # Before 2026-12-28 there was one scene, for mains only, with a switch.
+    if "pluggedShow" not in saved and ("scene" in saved or "enabled" in saved):
+        saved["pluggedShow"] = saved.get("scene", "auto") if saved.get("enabled", True) else "stock"
+        # It could lock an untouched scene after lockMinutes (60 unless changed, 0 for
+        # never). The nearest thing now is to lock at the lock time.
+        saved.setdefault("lockWaits", saved.get("lockMinutes", 60) == 0)
+    if "pluggedStart" not in saved and "startMinutes" in saved:
+        saved["pluggedStart"] = saved["startMinutes"]
+    for key in DEFAULTS:
+        if key in saved:
+            try:
+                cfg[key] = checked(key, saved[key])
+            except (TypeError, ValueError):
+                pass        # a bad value counts as the default
+    return cfg
+
+
+def checked(key, raw):
+    """The value as it is stored, or ValueError."""
+    if key.endswith("Show"):
+        if raw not in SHOWS:
+            raise ValueError(f"{key} is one of " + ", ".join(SHOWS))
+        return raw
+    if key in ("lockWaits", "overVideo"):
+        return raw if isinstance(raw, bool) else str(raw).lower() in ("1", "true", "yes", "on")
+    low, high = LIMITS[key]
+    value = float(raw)
+    if not low <= value <= high:        # also catches nan
+        raise ValueError(f"{key} is {low} to {high}")
+    return int(value) if value.is_integer() and key != "speed" else value
+
+
+def show_now(cfg):
+    return cfg["pluggedShow" if plugged_in() else "batteryShow"]
+
+
+def timeouts(cfg):
+    """Seconds for the idle service and scenesaver-power, 0 for never."""
+    out = {}
+    for power in ("plugged", "battery"):
+        out[power] = {
+            "screensaver": 0 if cfg[power + "Show"] == "none" else round(cfg[power + "Start"] * 60),
+            "lock": round(cfg[power + "Lock"] * 60),
+            "screenOff": round(cfg[power + "Off"] * 60),
+            "sleep": round(cfg.get(power + "Sleep", 0) * 60),
+        }
+    return out
+
+
+def save_config(cfg):
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cfg, indent=2) + "\n")
+    tmp.replace(CONFIG)
+
+
+def running_pid():
+    """The process looking after the scene, or None. A file left behind by a kill
+    can name a number some other program has by now, so look at what it is."""
+    try:
+        pid = int(PID.read_text().strip())
+        return pid if b"scenesaver" in Path(f"/proc/{pid}/cmdline").read_bytes() else None
+    except (OSError, ValueError):
+        return None
+
+
+def plugged_in():
+    """True on mains, and on a computer that has no mains entry (a desktop)."""
+    mains = []
+    for supply in SUPPLIES.glob("*"):
+        try:
+            if (supply / "type").read_text().strip() == "Mains":
+                mains.append((supply / "online").read_text().strip() == "1")
+        except OSError:
+            pass
+    return any(mains) or not mains
+
+
+def pick_scene(name):
+    if name in SCENE_IDS or name == "wallpaper":
+        return name
+    month = datetime.date.today().month
+    return next(s["id"] for s in SCENES if month in s["months"])
+
+
+def hypr(*args):
+    out = subprocess.run(["hyprctl", "-j", *args], capture_output=True, text=True, timeout=5)
+    return json.loads(out.stdout)
+
+
+def read_ppm(path):
+    data = path.read_bytes()
+    # P6\n<w> <h>\n<max>\n<bytes>
+    parts, pos = [], 0
+    while len(parts) < 4:
+        end = pos
+        while data[end] not in b" \n\t\r":
+            end += 1
+        parts.append(data[pos:end])
+        pos = end + 1
+    return int(parts[1]), int(parts[2]), data[pos:]
+
+
+def luminance(w, h, px):
+    lum = []
+    for y in range(h):
+        row = px[y * w * 3:(y + 1) * w * 3]
+        lum.append([(3 * r + 6 * g + b) // 10 for r, g, b in zip(row[0::3], row[1::3], row[2::3])])
+    return lum
+
+
+TILE = 12     # cells: the usual colour is worked out once per 48 px
+
+
+def local_tones(w, h, px):
+    """The usual colour round each tile (the median over it and its neighbours):
+    the paper under a line of text, the sky behind a roof. Returns rows of tiles
+    [r, g, b, how much of the neighbourhood is close to that]."""
+    tw, th = (w + TILE - 1) // TILE, (h + TILE - 1) // TILE
+    tones = []
+    for ty in range(th):
+        rows = range(max(0, ty * TILE - TILE), min(h, ty * TILE + 2 * TILE), 3)
+        planes = [[px[y * w * 3 + c:(y + 1) * w * 3:6] for y in rows] for c in range(3)]
+        line = []
+        for tx in range(tw):
+            x0, x1 = max(0, tx * TILE - TILE) // 2, (tx * TILE + 2 * TILE) // 2
+            tone, even = [], 1.0
+            for plane in planes:
+                near = sorted(b"".join([row[x0:x1] for row in plane]))
+                mid = near[len(near) // 2]
+                tone.append(mid)
+                even = min(even, (bisect_right(near, mid + 8) - bisect_left(near, mid - 8)) / len(near))
+            line.append((*tone, even))
+        tones.append(line)
+    return tones
+
+
+def edge_runs(lum, w, h, threshold, min_run):
+    """Horizontal runs where the picture changes sharply from one row to the next:
+    [row, first column, last column, strength]."""
+    grad = [[0] * w]
+    for y in range(1, h - 1):
+        grad.append([abs(p - q) for p, q in zip(lum[y - 1], lum[y + 1])])
+    grad.append([0] * w)
+    runs = []
+    for y in range(3, h - 3):
+        g, up, down = grad[y], grad[y - 1], grad[y + 1]
+        start = -1
+        for x in range(w + 1):
+            on = x < w and g[x] > threshold and g[x] >= up[x] and g[x] > down[x]
+            if on and start < 0:
+                start = x
+            elif not on and start >= 0:
+                if x - start >= min_run:
+                    runs.append([y, start, x - 1, sum(g[start:x]) // (x - start)])
+                start = -1
+    return runs
+
+
+def dedupe(runs, w, h, limit):
+    """Longest first; drop a run that mostly sits within a few rows of one kept."""
+    taken = [bytearray(w) for _ in range(h)]
+    kept = []
+    for y, x0, x1, _ in sorted(runs, key=lambda l: l[1] - l[2]):
+        if sum(taken[y][x0:x1 + 1]) * 2 > x1 - x0 + 1:
+            continue
+        kept.append([y, x0, x1])
+        for r in range(max(0, y - 4), min(h, y + 5)):
+            taken[r][x0:x1 + 1] = b"\x01" * (x1 - x0 + 1)
+        if len(kept) >= limit:
+            break
+    return kept
+
+
+def paper(w, h, px, tones, usual):
+    """The screen with everything small taken away, row by row: the tile tones,
+    blended from tile to tile. On a mostly plain screen a big even panel (a window)
+    goes too, leaving the plain."""
+    th, tw = len(tones), len(tones[0])
+
+    def off(t, u):
+        return max(abs(t[0] - u[0]), abs(t[1] - u[1]), abs(t[2] - u[2]))
+
+    every = [t for line in tones for t in line]
+    flat = [[list(t[:3]) for t in line] for line in tones]
+    if sum(t[3] > 0.5 and off(t, usual) < 12 for t in every) > 0.3 * len(every):
+        panel = [[t[3] > 0.5 and off(t, usual) > 45 for t in line] for line in tones]
+        for y in range(th):
+            for x in range(tw):
+                if off(tones[y][x], usual) <= 45:
+                    continue
+                near = [(j, i) for j in range(max(0, y - 1), min(th, y + 2)) for i in range(max(0, x - 1), min(tw, x + 2))
+                        if (j, i) != (y, x) and panel[j][i] and off(tones[y][x], tones[j][i]) < 130]
+                # with its fringe, but not a lone even patch in a picture
+                if len(near) >= (3 if panel[y][x] else 1) and any(
+                        panel[j][i] and sum(panel[n][m] for n in range(max(0, j - 1), min(th, j + 2))
+                                            for m in range(max(0, i - 1), min(tw, i + 2))) > 3 for j, i in near):
+                    flat[y][x] = list(usual)
+    across = []
+    for x in range(w):
+        f = max(0.0, min(tw - 1.0, (x + 0.5) / TILE - 0.5))
+        i = min(int(f), max(0, tw - 2))
+        across.append((i, min(i + 1, tw - 1), f - i))
+    for y in range(h):
+        f = max(0.0, min(th - 1.0, (y + 0.5) / TILE - 0.5))
+        j = min(int(f), max(0, th - 2))
+        f -= j
+        out = []
+        for c in range(3):
+            line = [p[c] + (q[c] - p[c]) * f for p, q in zip(flat[j], flat[min(j + 1, th - 1)])]
+            out.append(bytes([int(line[i] + (line[k] - line[i]) * g) for i, k, g in across]))
+        yield out
+
+
+def stands_out(px, w, h, runs, by_colour):
+    """What stands out from what is round it. Returns a row of 0 / 1 per cell row,
+    and a picture of the screen with those cells painted out.
+    Detail counts (letters, icons, the lines of a drawing), and the top rim of any
+    bigger shape, which otherwise keeps its body."""
+    usual = [sorted(px[c::3][::16])[len(px) // 96] for c in range(3)]
+    limit = 26 if by_colour else 30
+    mask, under, bg = [], [], bytearray(px)
+    for y, (ur, ug, ub) in enumerate(paper(w, h, px, local_tones(w, h, px), usual)):
+        row = px[y * w * 3:(y + 1) * w * 3]
+        if by_colour:
+            on = [1 if (r - a > limit or a - r > limit or g - b > limit or b - g > limit
+                        or q - c > limit or c - q > limit) else 0
+                  for r, g, q, a, b, c in zip(row[0::3], row[1::3], row[2::3], ur, ug, ub)]
+        else:
+            on = [1 if abs(3 * (r - a) + 6 * (g - b) + q - c) > limit * 10 else 0
+                  for r, g, q, a, b, c in zip(row[0::3], row[1::3], row[2::3], ur, ug, ub)]
+        mask.append(bytearray(on))
+        flat = bytearray(w * 3)
+        flat[0::3], flat[1::3], flat[2::3] = ur, ug, ub
+        under.append(flat)
+    # painted out a cell wider all round, to take the soft edges of letters along
+    wide = [int.from_bytes(row, "big") for row in mask]
+    for y in range(h):
+        n = wide[y] | wide[y] << 8 | wide[y] >> 8 | (wide[y - 1] if y else 0) | (wide[y + 1] if y < h - 1 else 0)
+        on, base = n.to_bytes(w + 1, "big")[1:], y * w * 3
+        x = on.find(1)
+        while x >= 0:
+            end = on.find(0, x)
+            if end < 0:
+                end = w
+            bg[base + x * 3:base + end * 3] = under[y][x * 3:end * 3]
+            x = on.find(1, end)
+    # rims: the shape is the side further from the screen's usual tone, and only
+    # an edge it has on top can carry anything
+    for y, x0, x1, strength in runs:
+        if x1 - x0 < 14 or strength <= limit or y < 3 or y + RIM >= h:
+            continue
+        mid = ((x0 + x1) // 2) * 3
+        far = [sum(abs(px[(y + d) * w * 3 + mid + c] - usual[c]) for c in range(3)) for d in (-2, 2)]
+        if far[1] <= far[0]:
+            continue
+        above = px[((y - 2) * w + x0) * 3:((y - 2) * w + x1 + 1) * 3]
+        if sum(mask[y + 2][x0:x1 + 1]) * 2 > x1 - x0:
+            continue
+        for r in range(y, y + RIM):
+            mask[r][x0:x1 + 1] = b"\x01" * (x1 - x0 + 1)
+            bg[(r * w + x0) * 3:(r * w + x1 + 1) * 3] = above
+    return mask, bytes(bg)
+
+
+def find_sections(mask, w, h, top_rows):
+    """Box what stands out: words, lines of text, icons, pieces of an outline.
+    Returns [x0, y0, x1, y1], biggest first."""
+    boxes, open_boxes = [], []
+    for y in range(max(0, top_rows + 2), h - 3):
+        row, runs = mask[y], []
+        x = row.find(1)
+        while x >= 0:
+            # gaps of a cell or two are the space between letters
+            end = row.find(b"\0\0\0", x)
+            if end < 0:
+                end = len(row.rstrip(b"\0"))
+            start = x
+            while end - 1 - start >= 1:
+                cut = min(end - 1, start + 47)
+                runs.append((start, cut))
+                start = cut + 1
+            x = row.find(1, end)
+        still = []
+        for x0, x1 in runs:
+            home = None
+            for box in open_boxes:
+                if box[3] != y - 1 or box[3] - box[1] >= 5:
+                    continue
+                over = min(x1, box[2]) - max(x0, box[0]) + 1
+                if over * 2 >= min(x1 - x0, box[2] - box[0]) + 1 and max(x1, box[2]) - min(x0, box[0]) < 64:
+                    home = box
+                    break
+            if home:
+                home[0], home[2], home[3] = min(x0, home[0]), max(x1, home[2]), y
+            else:
+                home = [x0, y, x1, y]
+                boxes.append(home)
+            still.append(home)
+        open_boxes = still
+    boxes.sort(key=lambda b: -(b[2] - b[0] + 1) * (b[3] - b[1] + 1))
+    return boxes[:6000]
+
+
+def fog(w, h, px, block=12):
+    """A copy of the screen too coarse to read anything in: averaged over blocks
+    of cells (48 px), then smoothed. Returns its size and pixels."""
+    fw, fh = max(1, w // block), max(1, h // block)
+    grid = []
+    for by in range(fh):
+        y0, y1 = by * h // fh, (by + 1) * h // fh
+        row = []
+        for bx in range(fw):
+            x0, x1 = bx * w // fw, (bx + 1) * w // fw
+            n = (x1 - x0) * (y1 - y0)
+            cut = [px[(y * w + x0) * 3:(y * w + x1) * 3] for y in range(y0, y1)]
+            row.append([sum(sum(c[k::3]) for c in cut) / n for k in range(3)])
+        grid.append(row)
+    out = bytearray()
+    for y in range(fh):
+        for x in range(fw):
+            near = [grid[j][i] for j in range(max(0, y - 1), min(fh, y + 2))
+                    for i in range(max(0, x - 1), min(fw, x + 2))]
+            out += bytes(round(sum(p[k] for p in near) / len(near)) for k in range(3))
+    return fw, fh, bytes(out)
+
+
+BAND = 24      # rows between platform tiers: 96 px, inside every character's jump
+SECTOR = 110   # columns per platform slot across a tier
+
+
+def plan_level(w, h, boxes, strong, top_rows):
+    """Pick the platforms: tier by tier from the bottom, one per slot across the
+    screen, slots offset on alternate tiers so the way up zigzags. A platform is
+    the widest section in its slot (a line of text, a button); where a slot has
+    none, the strongest edge there, or a broken outline. Returns [row, x0, x1, section index or -1]."""
+    chosen = []
+    small = [b for b in boxes if b[2] - b[0] < 11]
+    lowest = h - 14
+    tier = 0
+
+    def clear(y, x0, x1):
+        return not any(abs(y - c[0]) < 14 and x0 <= c[2] + 6 and x1 >= c[1] - 6 for c in chosen)
+
+    while lowest - BAND * (tier + 1) > top_rows + 6:
+        y_hi = lowest - BAND * tier
+        y_lo = y_hi - BAND
+        offset = (tier % 2) * SECTOR // 2
+        slot = -1
+        while slot * SECTOR + offset < w:
+            s0, s1 = slot * SECTOR + offset, (slot + 1) * SECTOR + offset
+            best = None
+            for i, (x0, y0, x1, y1) in enumerate(boxes):
+                if x1 - x0 < 11 or not (y_lo < y0 <= y_hi and s0 <= (x0 + x1) // 2 < s1):
+                    continue
+                if clear(y0, x0, x1) and (best is None or x1 - x0 > best[2] - best[1]):
+                    best = [y0, x0, x1, i]
+            if best is None:
+                score = 0
+                for y, x0, x1, strength in strong:
+                    mid = (x0 + x1) // 2
+                    if not (y_lo < y <= y_hi and s0 <= mid < s1) or x1 - x0 < 12 or not clear(y, x0, x1):
+                        continue
+                    if strength * min(x1 - x0, 60) > score:
+                        score = strength * min(x1 - x0, 60)
+                        best = [y, max(x0, mid - 35), min(x1, mid + 35), -1]
+            if best is None:
+                # nothing long enough: bits of an outline that nearly line up
+                bits = [b for b in small if y_lo < b[1] <= y_hi and s0 <= b[0] < s1]
+                most = 13
+                for x, y, _, _ in bits:
+                    row = [b for b in bits if abs(b[1] - y) <= 2 and x <= b[0] <= x + 26]
+                    got, end = sum(b[2] - b[0] + 1 for b in row), max(b[2] for b in row)
+                    if got > most and clear(y, x, end):
+                        most, best = got, [y, x, end, -1]
+            if best:
+                chosen.append(best)
+            slot += 1
+        tier += 1
+    return chosen
+
+
+def sounding():
+    """(pids, program names) with a sound stream running, parents included.
+    None when that cannot be read."""
+    try:
+        out = subprocess.run(["pactl", "-f", "json", "list", "sink-inputs"],
+                             capture_output=True, text=True, timeout=5)
+        if out.returncode:
+            return None
+        streams = json.loads(out.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    pids, names = set(), set()
+    for s in streams:
+        if s.get("corked"):
+            continue
+        p = s.get("properties", {})
+        names.add(p.get("application.process.binary", "").lower())
+        try:
+            pid = int(p.get("application.process.id", 0))
+            while pid > 1 and pid not in pids:
+                pids.add(pid)
+                pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            pass
+    return pids, names - {""}
+
+
+def class_of(client):
+    return (client.get("initialClass") or client.get("class") or "").lower()
+
+
+def named(name, programs):
+    return name.rsplit(".", 1)[-1].startswith(programs) or name.startswith(programs)
+
+
+def plays_unasked(client, sound):
+    """A video in a window that does not hold the screen awake."""
+    return sound is not None and (client.get("pid") in sound[0] or class_of(client) in sound[1])
+
+
+def is_video(client, sound):
+    name = class_of(client)
+    if named(name, PLAYERS):
+        return True
+    # sound that cannot be read is no video: a wrong yes would keep the computer unlocked
+    return sound is not None and (client.get("pid") in sound[0] or name in sound[1])
+
+
+def video_windows():
+    """Windows that are playing a video (they keep the screen awake, see
+    is_video, or play one without asking for that, see plays_unasked) and can be seen now. Returns (full, holes, key): full is True when one of them is full
+    screen or nearly fills its screen (any full-screen window holding the screen
+    awake counts, it may be a game); holes maps a screen's name to the
+    [x, y, w, h] boxes to leave clear, in that screen's own logical px; key
+    changes when a window moves, starts or stops."""
+    full, holes, key, sound = False, {}, [], False
+    try:
+        monitors = [m for m in hypr("monitors") if not m.get("disabled")]
+        clients = hypr("clients")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False, {}, ""
+    for m in monitors:
+        mw, mh = m["width"], m["height"]
+        if m.get("transform", 0) % 2:
+            mw, mh = mh, mw
+        lw, lh = mw / m["scale"], mh / m["scale"]
+        visible = {m["activeWorkspace"]["id"]}
+        if m.get("specialWorkspace", {}).get("id"):
+            visible.add(m["specialWorkspace"]["id"])
+        for c in clients:
+            if not c.get("mapped", True) or c.get("hidden") or c["workspace"]["id"] not in visible:
+                continue
+            if not c.get("inhibitingIdle"):
+                if not named(class_of(c), VIDEO_PLAYERS):
+                    continue
+                if sound is False:
+                    sound = sounding()
+                if not plays_unasked(c, sound):
+                    continue
+            x0, y0 = max(0, c["at"][0] - m["x"]), max(0, c["at"][1] - m["y"])
+            x1 = min(lw, c["at"][0] - m["x"] + c["size"][0])
+            y1 = min(lh, c["at"][1] - m["y"] + c["size"][1])
+            if x1 - x0 < 40 or y1 - y0 < 40:
+                continue
+            if c.get("inhibitingIdle") and c.get("fullscreen") != 2:
+                if sound is False:
+                    sound = sounding()
+                if not is_video(c, sound):
+                    continue
+            if c.get("fullscreen") == 2 or (x1 - x0) * (y1 - y0) > 0.8 * lw * lh:
+                full = True
+            holes.setdefault(m["name"], []).append([round(x0), round(y0), round(x1 - x0), round(y1 - y0)])
+            key.append((m["name"], c["address"], round(x0), round(y0), round(x1), round(y1)))
+    return full, holes, repr(sorted(key))
+
+
+def carve(holes, gw, gh, lw, lh, sections, strong):
+    """Take the video windows out of the level: no section or edge inside one,
+    and its top edge is a platform. Returns the kept sections, kept edges, and
+    the extra platforms."""
+    cells = []
+    for x, y, ww, wh in holes:
+        cells.append((int(x * gw / lw) - 1, int(y * gh / lh) - 1,
+                      int((x + ww) * gw / lw) + 1, int((y + wh) * gh / lh) + 1))
+
+    def inside(x0, y0, x1, y1):
+        return any(x1 >= c[0] and x0 <= c[2] and y1 >= c[1] and y0 <= c[3] for c in cells)
+
+    sections = [b for b in sections if not inside(*b)]
+    strong = [r for r in strong if not inside(r[1], r[0], r[2], r[0])]
+    tops = [[c[1], max(0, c[0] + 1), min(gw - 1, c[2] - 1), -1] for c in cells if c[1] > 6]
+    return sections, strong, tops
+
+
+def prepare(scene, play, cfg, holes=None):
+    holes = holes or {}
+    if RUNTIME.exists():
+        shutil.rmtree(RUNTIME, ignore_errors=True)
+    RUNTIME.mkdir(mode=0o700, parents=True)
+    monitors = [m for m in hypr("monitors") if not m.get("disabled")]
+    clients = hypr("clients")
+    screens = {}
+    for m in monitors:
+        name, scale = m["name"], m["scale"]
+        mw, mh = m["width"], m["height"]
+        if m.get("transform", 0) % 2:
+            mw, mh = mh, mw
+        lw, lh = mw / scale, mh / scale
+        visible = {m["activeWorkspace"]["id"]}
+        if m.get("specialWorkspace", {}).get("id"):
+            visible.add(m["specialWorkspace"]["id"])
+        if scene == "wallpaper":        # it covers everything, so there is nothing to look at
+            screens[name] = {"w": lw, "h": lh, "holes": []}
+            continue
+        windows = []
+        for c in clients:
+            if not c.get("mapped", True) or c.get("hidden") or c["workspace"]["id"] not in visible:
+                continue
+            x, y = c["at"][0] - m["x"], c["at"][1] - m["y"]
+            ww, wh = c["size"]
+            if ww < 60 or wh < 60 or x >= lw or y >= lh or x + ww <= 0 or y + wh <= 0:
+                continue
+            windows.append([x, y, ww, wh])
+        small = RUNTIME / f"{name}.edges.ppm"
+        ledges, platforms, sections, backdrop, foggy = [], [], [], "", ""
+        gw, gh = round(lw / CELL), round(lh / CELL)
+        try:
+            subprocess.run(["grim", "-o", name, "-s", str(1 / CELL), "-t", "ppm", str(small)],
+                           check=True, timeout=10, capture_output=True)
+            gw, gh, px = read_ppm(small)
+            lum = luminance(gw, gh, px)
+            strong = edge_runs(lum, gw, gh, 30, 10)
+            ledges = dedupe([r for r in strong if r[2] - r[1] >= 16], gw, gh, 160)
+            top_rows = int(m.get("reserved", [0, 0, 0, 0])[1] / scale * gh / lh) + 1
+            # rain should reach coloured and faint writing too
+            mask, painted = stands_out(px, gw, gh, strong, scene == "wet")
+            sections = find_sections(mask, gw, gh, top_rows)
+            tops = []
+            if holes.get(name):
+                sections, strong, tops = carve(holes[name], gw, gh, lw, lh, sections, strong)
+                ledges = dedupe([r for r in strong if r[2] - r[1] >= 16], gw, gh, 160)
+            platforms = tops + plan_level(gw, gh, sections, strong, top_rows)
+            plain = RUNTIME / f"{name}.plain.ppm"
+            plain.write_bytes(b"P6\n%d %d\n255\n" % (gw, gh) + painted)
+            backdrop = str(plain)
+            fw, fh, blurred = fog(gw, gh, painted)
+            haze = RUNTIME / f"{name}.fog.ppm"
+            haze.write_bytes(b"P6\n%d %d\n255\n" % (fw, fh) + blurred)
+            foggy = str(haze)
+        except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+            pass
+        small.unlink(missing_ok=True)
+        shot = ""
+        full = RUNTIME / f"{name}.ppm"
+        try:
+            subprocess.run(["grim", "-o", name, "-t", "ppm", str(full)],
+                           check=True, timeout=10, capture_output=True)
+            shot = str(full)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        screens[name] = {"w": lw, "h": lh, "gw": gw, "gh": gh, "ledges": ledges,
+                         "platforms": platforms, "sections": sections, "backdrop": backdrop, "fog": foggy,
+                         "windows": windows, "shot": shot, "holes": holes.get(name, []),
+                         "top": m.get("reserved", [0, 0, 0, 0])[1]}
+    info = {"scene": scene, "scenes": [*SCENES, OTHERS[0]], "wallpaper": wallpaper() if scene == "wallpaper" else "", "play": play, "config": cfg, "screens": screens,
+            "video": bool(holes)}
+    (RUNTIME / "scene.json").write_text(json.dumps(info))
+
+
+def wallpaper():
+    try:
+        return str((Path.home() / ".local/state/omarchy/current/background").resolve(strict=True))
+    except OSError:
+        return ""
+
+
+def lock_delay():
+    """Seconds from the screensaver to the lock in the shell's idle settings."""
+    try:
+        idle = json.loads((Path.home() / ".config/omarchy/shell.json").read_text())["idle"]
+        if idle["lock"] <= 0:
+            return float("inf")     # the idle lock is switched off
+        return max(60, idle["lock"] - idle["screensaver"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 420
+
+
+def start(scene_arg, play, video=False):
+    if running_pid():
+        return 0
+    cfg = load_config()
+    scene = pick_scene(scene_arg or show_now(cfg))
+    full, holes, key = video_windows()
+    if video and (full or holes and not cfg["overVideo"]):
+        return LEFT_ALONE
+    if video and not holes:
+        # Something other than a video (Claude working) holds the normal idle
+        # timer off. The idle service then goes by the real idle time.
+        return 3
+    if video and scene == "wallpaper":
+        return LEFT_ALONE       # nothing to play round a video
+    prepare(scene, play, cfg, holes)
+    if os.fork():
+        return 0
+    # Child: own session, run the scene, clean up after it. While the scene is
+    # leaving a video window clear, watch that window: when the video ends, moves
+    # or goes full screen, start the scene again to match.
+    os.setsid()
+    # Quickshell's own crash handler starts the scene again under a process that
+    # may never end, and then no idle lock would run. A crash has to end it.
+    env = dict(os.environ, SCENESAVER_DIR=str(RUNTIME), QS_DISABLE_CRASH_HANDLER="1")
+    for name in ("QML_IMPORT_PATH", "QML2_IMPORT_PATH"):
+        env[name] = os.pathsep.join(filter(None, [str(BURROW), env.get(name)]))
+    state = {"proc": None, "stop": False}
+
+    def launch():
+        log = open(RUNTIME / "log", "w")
+        state["proc"] = subprocess.Popen(["qs", "-p", str(SHELL_DIR)], env=env,
+                                         stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        log.close()
+        PID.write_text(str(os.getpid()))
+
+    def ended(*_):
+        state["stop"] = True
+        if state["proc"]:
+            state["proc"].terminate()
+
+    signal.signal(signal.SIGTERM, ended)
+    launch()
+    changed = None
+    # Whoever plays in the scene ends the shell's own idle count, so an idle start
+    # counts the lock time here as well.
+    lock_at = time.monotonic() + lock_delay() if not play and not holes else None
+
+    def watch():
+        nonlocal holes, key, changed, lock_at
+        try:
+            # it left by itself: someone touched it, it locked, or it crashed
+            state["proc"].wait(timeout=3)
+            return False
+        except subprocess.TimeoutExpired:
+            pass
+        if lock_at and time.monotonic() >= lock_at:
+            (RUNTIME / "lock-due").touch()
+            lock_at = None
+            spawn_guard()
+        if not holes or state["stop"]:
+            return True
+        full, now_holes, now_key = video_windows()
+        if now_key == key:
+            changed = None
+            return True
+        # the gap between two videos, or a window still sliding into place
+        if changed is None:
+            changed = time.monotonic()
+        if time.monotonic() - changed < VIDEO_SETTLE:
+            return True
+        due = (RUNTIME / "lock-due").exists()
+        state["proc"].terminate()
+        state["proc"].wait()
+        if state["stop"] or full or session_locked():
+            return False
+        time.sleep(0.5)     # let the overlay leave the screen before the capture
+        holes, key, changed = now_holes, now_key, None
+        prepare(scene, False, cfg, holes)
+        if due:
+            (RUNTIME / "lock-due").touch()
+        elif not play:
+            lock_at = None if holes else time.monotonic() + lock_delay()
+        launch()
+        return True
+
+    try:
+        while watch():
+            pass
+    except Exception:       # whatever went wrong here, the lock below still has to happen
+        traceback.print_exc()
+        state["proc"].kill()
+    if (RUNTIME / "lock-due").exists():
+        # Past the lock time the scene locks as it leaves. If it did not (it crashed,
+        # was stopped, or its lock command failed), do it here.
+        lock_now(time.time() - LEAVING)
+    if os.environ.get("SCENESAVER_KEEP") != "1":
+        shutil.rmtree(RUNTIME, ignore_errors=True)
+    os._exit(0)
+
+
+def stop(tenths=30):
+    pid = running_pid()
+    if pid:
+        os.kill(pid, signal.SIGTERM)
+        for _ in range(tenths):
+            if not running_pid():
+                break
+            time.sleep(0.1)
+    return 0
+
+
+def scene_holes():
+    """The scene that is up leaves a video window clear."""
+    try:
+        return any(s.get("holes") for s in json.loads((RUNTIME / "scene.json").read_text())["screens"].values())
+    except (OSError, ValueError, KeyError, AttributeError):
+        return False
+
+
+def watching():
+    """A video plays on a screen, with no lock screen or scene over it."""
+    if running_pid() and not scene_holes():
+        return False
+    full, holes, _ = video_windows()
+    return bool(full or holes) and not session_locked()
+
+
+def screen_off():
+    """Dark first, so nothing shows while the scene ends. If the lock was waiting
+    for someone to leave the scene, stop() returns once that lock has happened."""
+    def dark():
+        try:
+            subprocess.run(["omarchy-brightness-display", "off"], stdin=subprocess.DEVNULL, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            pass        # a waiting lock still has to happen
+    dark()
+    if running_pid():
+        stop(200)
+        time.sleep(1)
+        dark()          # in case the lock screen coming up lit them
+    return 0
+
+
+def session_locked():
+    try:
+        return subprocess.run(["omarchy-hyprland-session-locked"], capture_output=True,
+                              timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def was_locked(since):
+    """Locked now, or locked and already unlocked again since then."""
+    if session_locked():
+        return True
+    try:
+        out = subprocess.run(["omarchy-shell", "lock", "status"], capture_output=True, text=True, timeout=5)
+        last = json.loads(out.stdout)
+        when = datetime.datetime.fromisoformat(last["lastEventAt"].replace("Z", "+00:00")).timestamp()
+        return bool(last["secure"]) or (last["lastEvent"] == "unlocked" and when > since)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def lock_now(since):
+    """Lock, and look that it took: omarchy-system-lock says yes even when it failed."""
+    for _ in range(4):
+        if was_locked(since):
+            return True
+        try:
+            subprocess.run(["omarchy-system-lock"], stdin=subprocess.DEVNULL, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        for _ in range(8):
+            if was_locked(since):
+                return True
+            time.sleep(0.5)
+        try:
+            hypr("monitors")
+        except (OSError, subprocess.SubprocessError, ValueError):
+            break       # the desktop session itself is gone
+    return False
+
+
+def scene_pid(parent):
+    """The scene's own process (qs) under the one looking after it, or None."""
+    try:
+        for pid in Path(f"/proc/{parent}/task/{parent}/children").read_text().split():
+            if str(SHELL_DIR).encode() in Path(f"/proc/{pid}/cmdline").read_bytes():
+                return int(pid)
+    except OSError:
+        pass
+    return None
+
+
+def ours(pid):
+    try:
+        line = Path(f"/proc/{pid}/cmdline").read_bytes()
+        return b"scenesaver" in line or str(SHELL_DIR).encode() in line
+    except OSError:
+        return False
+
+
+def answers(pid):
+    """False when the scene takes a question and never answers it. Not being able
+    to ask at all says nothing about the scene."""
+    try:
+        subprocess.run(["qs", "ipc", "--pid", str(pid), "show"], stdin=subprocess.DEVNULL,
+                       capture_output=True, timeout=5)
+    except subprocess.TimeoutExpired:
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def guard():
+    """Past the lock time: stay until the session has been locked, and lock it if
+    the scene goes away, stops answering, or (lockWaits off) stays up without having
+    done so. Exit 0 means it
+    is (or was) locked. Being killed is not 0, and the caller then locks."""
+    owner = running_pid()
+    if not owner:
+        return 1
+    began = seen = asked = time.monotonic()
+    waits = load_config()["lockWaits"]
+    silent, last = 0, None
+    while ours(owner):      # not its pid file: that is gone for a moment in a restart
+        now, scene = time.monotonic(), scene_pid(owner)
+        if not waits and now - began > GIVE_WAY:
+            break           # it should have locked by now
+        if scene:
+            seen, last = now, scene
+            if now - asked >= GUARD_ASK:
+                silent = 0 if answers(scene) else silent + 1
+                asked = time.monotonic()
+                if silent >= 3:
+                    break
+        elif now - seen > GUARD_GONE:
+            break           # longer than a restart round a video takes
+        time.sleep(1)
+    done = lock_now(time.time() - LEAVING - (time.monotonic() - seen))
+    if done:
+        # Whatever is stuck must not be left over the desktop after the unlock.
+        for pid in (last, owner):
+            for _ in range(80):
+                if not ours(pid):
+                    break
+                time.sleep(0.1)
+            else:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+        shutil.rmtree(RUNTIME, ignore_errors=True)
+    return 0 if done else 1
+
+
+def spawn_guard():
+    """A guard of its own, for when the idle service is not the one waiting."""
+    subprocess.Popen(["bash", "-c", '"$SCENE_GUARD" guard || omarchy-system-lock'],
+                     env=dict(os.environ, SCENE_GUARD=str(Path(__file__).resolve())),
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "status"
+    if cmd == "start":
+        args = [a for a in argv[2:] if not a.startswith("--")]
+        return start(args[0] if args else None, "--idle" not in argv)
+    if cmd == "stop":
+        return stop()
+    if cmd == "idle-start":
+        if running_pid():
+            return 0
+        show = show_now(load_config())
+        if show == "none" or watching():
+            return 0        # nothing is to come up, the stock screensaver neither
+        if show == "stock" or session_locked():
+            return 1
+        return start(None, False)
+    if cmd == "video-start":
+        if running_pid():
+            return 0
+        # on battery an app that asks to stay awake is left alone
+        if not plugged_in() or session_locked():
+            return LEFT_ALONE
+        if show_now(load_config()) in ("stock", "none"):
+            full, holes, _ = video_windows()
+            return LEFT_ALONE if full or holes else 3
+        return start(None, False, True)
+    if cmd == "watching":
+        return 0 if watching() else 1
+    if cmd == "screen-off":
+        return screen_off()
+    if cmd == "timeouts":
+        print(json.dumps(timeouts(load_config())))
+        return 0
+    if cmd == "lock-due":
+        if not running_pid():
+            return 1
+        (RUNTIME / "lock-due").touch()
+        return guard()
+    if cmd == "guard":
+        return guard()
+    if cmd == "status":
+        cfg = load_config()
+        print(json.dumps({"running": bool(running_pid()), "pluggedIn": plugged_in(),
+                          "sceneNow": pick_scene(show_now(cfg)), "scenes": SCENES, "others": OTHERS,
+                          "config": cfg}))
+        return 0
+    if cmd == "get":
+        print(json.dumps(load_config()))
+        return 0
+    if cmd == "set" and len(argv) == 4:
+        key, raw = argv[2], argv[3]
+        cfg = load_config()
+        if key not in DEFAULTS:
+            print(f"unknown setting {key}", file=sys.stderr)
+            return 2
+        try:
+            cfg[key] = checked(key, raw)
+        except ValueError as problem:
+            print(problem, file=sys.stderr)
+            return 2
+        save_config(cfg)
+        print(json.dumps(cfg))
+        return 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,0 +1,2 @@
+#!/bin/sh
+case "$*" in *monitors*) echo '[{"name":"T-1","width":800,"height":600,"scale":1,"x":0,"y":0,"activeWorkspace":{"id":1},"reserved":[0,0,0,0]}]';; *) echo '[]';; esac

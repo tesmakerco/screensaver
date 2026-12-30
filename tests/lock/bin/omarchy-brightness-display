@@ -1,0 +1,3 @@
+#!/bin/sh
+[ -e $T/nodark ] && exec sleep 60
+echo "$(date +%s.%N) $*" >> $T/screens

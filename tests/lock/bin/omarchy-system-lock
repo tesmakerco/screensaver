@@ -1,0 +1,3 @@
+#!/bin/sh
+n=$(cat $T/fail 2>/dev/null || echo 0); echo "$(date +%s.%N) lock" >> $T/locks
+if [ $n -gt 0 ]; then echo $((n-1)) > $T/fail; else touch $T/locked; fi

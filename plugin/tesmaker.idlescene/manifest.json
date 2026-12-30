@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "tesmaker.idlescene",
+  "name": "Idle Scene",
+  "version": "1.0.0",
+  "author": "TES Maker",
+  "description": "Screensaver, lock, screen-off and sleep times, plugged in and on battery.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Idle Scene",
+    "description": "Idle scene controls",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

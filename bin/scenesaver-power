@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Set idle timeouts from AC power, and suspend once per lock on battery.
+
+The times are the ones picked in the screensaver applet: `scenesaver timeouts`
+gives them for battery and mains, and this writes the right set into the idle
+block of shell.json. Without scenesaver these are used (seconds from the start
+of idle, 0 for never):
+  battery  screensaver 150, lock 270, screen off never, sleep 60 after the lock
+  plugged  screensaver 600, lock 720, screen off never
+
+The suspend is plain suspend, not hibernate.
+
+Suspend comes after the session has been locked, and only on battery.
+Stay-awake (the indicator file) blocks that suspend. Unlocking arms it again.
+"""
+
+import json
+import re
+import subprocess
+import time
+from pathlib import Path
+
+SUPPLIES = Path("/sys/class/power_supply")
+SHELL = Path.home() / ".config/omarchy/shell.json"
+STAY_AWAKE = Path.home() / ".local/state/omarchy/indicators/stay-awake"
+DEFAULTS = {
+    "battery": {"screensaver": 150, "lock": 270, "screenOff": 0, "sleep": 60},
+    "plugged": {"screensaver": 600, "lock": 720, "screenOff": 0, "sleep": 0},
+}
+SCENE = Path.home() / ".config/scenesaver/config.json"
+SCENE_CLI = Path.home() / ".local/bin/scenesaver"
+RETRY = 60     # seconds before asking scenesaver again after it failed
+
+_lock_at = 0.0
+_locked = False
+
+
+def plugged_in():
+    """True on mains, and on a computer that has no mains entry (a desktop)."""
+    mains = []
+    for supply in SUPPLIES.glob("*"):
+        try:
+            if (supply / "type").read_text().strip() == "Mains":
+                mains.append((supply / "online").read_text().strip() == "1")
+        except OSError:
+            pass
+    return any(mains) or not mains
+
+
+def stamp():
+    """Changes when the settings do."""
+    try:
+        return SCENE.stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
+def read_timeouts():
+    """The applet's times and True, or the defaults and False if they cannot be had.
+    A lock time of 0 is the applet's "never", so it is taken as it is."""
+    try:
+        out = subprocess.run([str(SCENE_CLI), "timeouts"], capture_output=True, text=True, timeout=10, check=True)
+        got = json.loads(out.stdout)
+        times = {power: {key: int(got[power][key]) for key in keys} for power, keys in DEFAULTS.items()}
+        if any(value < 0 for keys in times.values() for value in keys.values()):
+            raise ValueError("a time below 0")
+        return times, True
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, OverflowError) as problem:
+        print(f"no times from scenesaver, using the defaults: {problem}", flush=True)
+        return DEFAULTS, False
+
+
+def stay_awake():
+    return STAY_AWAKE.is_file()
+
+
+def locked():
+    global _lock_at, _locked
+    now = time.monotonic()
+    if now - _lock_at < 1:
+        return _locked
+    result = subprocess.run(
+        ["omarchy-hyprland-session-locked"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    _locked = result.returncode == 0
+    _lock_at = now
+    return _locked
+
+
+def with_idle(text, times):
+    """shell.json's text with these times in its idle block, the rest as it was."""
+    idle = json.loads(text).get("idle") or {}
+    new = {**idle, **{key: times[key] for key in ("screensaver", "lock", "screenOff")}}
+    if new == idle:
+        return text
+    block = json.dumps(new, indent=2).replace("\n", "\n  ")
+    updated, n = re.subn(r'"idle": \{[^{}]*\}', lambda _: '"idle": ' + block, text, count=1)
+    if n != 1 or json.loads(updated)["idle"] != new:
+        raise SystemExit("shell.json has no plain idle block")
+    return updated
+
+
+def write_idle(times):
+    text = SHELL.read_text()
+    updated = with_idle(text, times)
+    if updated == text:
+        return
+    tmp = SHELL.with_suffix(".json.scenesaver-tmp")
+    tmp.write_text(updated)
+    tmp.replace(SHELL)
+    print("idle " + " ".join(f"{k}={v}" for k, v in times.items()), flush=True)
+
+
+def main():
+    armed = None
+    fired = False
+    applied = None
+    seen = None
+    retry_at = None
+    while True:
+        on_power = plugged_in()
+        now_stamp = stamp()
+        if now_stamp != seen or (retry_at and time.monotonic() >= retry_at):
+            seen = now_stamp
+            table, read = read_timeouts()
+            retry_at = None if read else time.monotonic() + RETRY
+        times = table["plugged" if on_power else "battery"]
+        if times != applied:
+            write_idle(times)
+            applied = times
+
+        if not times["sleep"] or on_power or stay_awake() or not locked():
+            armed = None
+            if not locked():
+                fired = False
+        elif not fired:
+            now = time.monotonic()
+            if armed is None:
+                armed = now
+            elif now - armed >= times["sleep"]:
+                print("suspending", flush=True)
+                subprocess.run(["systemctl", "suspend"], check=False)
+                fired = True
+                armed = None
+        time.sleep(2)
+
+
+if __name__ == "__main__":
+    main()
