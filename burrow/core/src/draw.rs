@@ -261,23 +261,23 @@ impl World {
             let u = k as f32 / (NODES - 1) as f32;
             // narrow behind the head, a plump middle, a blunt tail; a ripple as it goes
             let fat = (0.80 + 0.10 * (u * 3.1).sin() - 0.42 * u * u * u) * (1.0 + 0.09 * (w.walk - k as f32 * 0.85).sin());
-            let (x, y) = w.body[k]; let a = show * cover(x, y);
-            let ring = if k % 2 == 1 { 0.86 } else { 1.0 };
+            let (x, y) = w.drawn[k]; let a = show * cover(x, y);
+            let ring = if k % 2 == 1 { 0.77 } else { 1.0 };
             p.push((x, y, r * fat, shade(tone, ring), a));
-            if k + 1 < NODES { let q = w.body[k + 1]; p.push(((x + q.0) * 0.5, (y + q.1) * 0.5, r * fat * 1.03, tone, a)) }
+            if k + 1 < NODES { let q = w.drawn[k + 1]; p.push(((x + q.0) * 0.5, (y + q.1) * 0.5, r * fat * 1.03, tone, a)) }
         }
-        let (tx, ty, tr, tc, ta) = p[p.len() - 1];
-        let halo: Vec<_> = p.iter().map(|q| (q.0, q.1 + 0.5, q.2 + 1.3, [6.0, 6.0, 7.0], q.4 * 0.34)).collect();
         haze(back, w.x, w.y + 2.0, r * 2.2, [5.0, 5.0, 6.0], 0.2 * show);
-        tube(v, &halo, 0.0, 2.6);
-        blob(v, tx, ty, tr, tr, 0.0, shade(tc, 0.95), ta, 1.2);
-        tube(v, &p, 0.24, 1.3);
-        // belly light along the back
-        let back_line: Vec<_> = p.iter().take(p.len() - 2).map(|q| (q.0, q.1 - q.2 * 0.42, q.2 * 0.22, blend(tone, [255.0, 250.0, 240.0], 0.4), q.4 * 0.42)).collect();
-        tube(v, &back_line, 0.0, 1.8);
+        // Round pieces laid over each other from the tail up, each lit from above. A band along
+        // the body would fold over itself in a tight bend, and flicker in dark slivers.
+        for q in p.iter().step_by(2) { blob(v, q.0, q.1 + 0.5, q.2 + 1.4, q.2 + 1.4, 0.0, [6.0, 6.0, 7.0], q.4 * 0.13, 2.8) }
+        // half dug out it is see-through: then only every other one, or they add up
+        let all = if show >= 1.0 { 1 } else { 2 };
+        for q in p.iter().rev().step_by(all) { blob(v, q.0, q.1, q.2, q.2, 0.0, shade(q.3, 0.80), q.4, 1.2) }
+        for q in p.iter().rev().step_by(all) { blob(v, q.0, q.1 - q.2 * 0.14, q.2 * 0.80, q.2 * 0.76, 0.0, shade(q.3, 1.02), q.4, q.2 * 0.42) }
+        for q in p.iter().rev().skip(3) { blob(v, q.0, q.1 - q.2 * 0.44, q.2 * 0.30, q.2 * 0.24, 0.0, blend(tone, [255.0, 250.0, 240.0], 0.4), q.4 * 0.16, 1.8) }
         // a player's scarf
         if i < 1 && self.players[i].joined {
-            let (a, b) = (w.body[1], w.body[2]); let (dx, dy) = unit(b.0 - a.0, b.1 - a.1);
+            let (a, b) = (w.drawn[1], w.drawn[2]); let (dx, dy) = unit(b.0 - a.0, b.1 - a.1);
             let long = 3.0 + 4.0 * self.players[i].fresh.min(1.0);
             let scarf = [(a.0, a.1, r * 0.98, CAPS[i], show), (a.0 + dx * long, a.1 + dy * long, r * 0.98, CAPS[i], show)];
             tube(v, &scarf, 0.25, 1.2);

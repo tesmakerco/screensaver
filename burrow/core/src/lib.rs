@@ -27,6 +27,8 @@ pub struct World {
     pub play: bool, pub interactive: bool, pub video: bool, pub joined: bool,
     quarrel: Option<(usize, usize, f32)>, calm: f32,
     pub kills: u32, pub thrown: u32, pub clods: u32, pub piled: u64, pub blasts: u32, pub ropes: u32, pub dug: u32, pub stuck: u32,
+    /// Seconds worms have spent going along tunnels already there.
+    pub along: f32,
     pub layers: [Vec<Vertex>; 2], failed: bool,
 }
 
@@ -41,7 +43,7 @@ impl World {
         World { w, h, top, speed: if speed > 0.0 { speed } else { 4.0 }, heal: heal::Heal::new(), terr, noise, rng, shot: shot.to_vec(), fog: fog.to_vec(), edges: relief.edges,
             worms: (0..n).map(|_| Worm::new()).collect(), leads: vec![Default::default(); n], shots: vec![], bits: vec![], players: Default::default(), dir: Default::default(), bulges: [0.0; 16],
             now: 0.0, t_scene: 0.0, owed: 0.0, stay_at: 0.0, play: false, interactive: false, video: false, joined: false, quarrel: None, calm: 6.0,
-            kills: 0, thrown: 0, clods: 0, piled: 0, blasts: 0, ropes: 0, dug: 0, stuck: 0, layers: [vec![], vec![]], failed: false }
+            kills: 0, thrown: 0, clods: 0, piled: 0, blasts: 0, ropes: 0, dug: 0, stuck: 0, along: 0.0, layers: [vec![], vec![]], failed: false }
     }
 
     pub fn step(&mut self, f: &BwFrame) {
@@ -70,13 +72,20 @@ impl World {
         while self.owed >= STEP {
             self.owed -= STEP;
             for i in 0..self.worms.len() {
+                self.worms[i].from = (self.worms[i].x, self.worms[i].y);
                 if self.worms[i].alive() { self.move_worm(i, STEP) }
                 // one-off wishes are spent by the first step
                 let q = &mut self.worms[i].wish; q.jump = false; q.throw = None; q.drop = false; q.hop = false; q.refill = false; q.fire = false;
             }
             self.move_shots(STEP);
         }
-        for i in 0..self.worms.len() { if self.worms[i].shown() { self.trail(i, dt); self.watch(i, dt) } }
+        for i in 0..self.worms.len() { if self.worms[i].shown() { self.watch(i, dt) } }
+        // Frames and steps do not fall together. Bodies trail and are drawn from where the head
+        // is at this moment, between the last two steps; the rules go on from where it really is.
+        let real_at: Vec<(f32, f32)> = self.worms.iter().map(|w| (w.x, w.y)).collect();
+        let u = clamp(self.owed / STEP, 0.0, 1.0);
+        for w in &mut self.worms { if w.alive() && hyp(w.x - w.from.0, w.y - w.from.1) < 20.0 { w.x = mix(w.from.0, w.x, u); w.y = mix(w.from.1, w.y, u) } }
+        for i in 0..self.worms.len() { if self.worms[i].shown() { self.trail(i, dt) } }
         self.move_bits(dt);
 
         // nothing closes in around whoever is there, or along a rope
@@ -99,6 +108,7 @@ impl World {
         if !self.shot.is_empty() && self.terr.bare.iter().all(|e| *e == 0) { self.shot = vec![] }
         self.tint(dt);
         self.draw();
+        for (w, at) in self.worms.iter_mut().zip(real_at) { (w.x, w.y) = at }
     }
     /// Keeps track of where a worm last got anywhere.
     fn watch(&mut self, i: usize, dt: f32) {
@@ -109,7 +119,7 @@ impl World {
     pub fn stats(&self) -> String {
         let low = if self.bulges[3] > 0.0 { Some((self.bulges[0], self.bulges[1])) } else { self.dir.hole };
         let at: Vec<String> = low.iter().map(|q| format!("({:.0},{:.0})", q.0, q.1)).chain(self.worms.iter().filter(|w| w.shown()).map(|w| format!("{:.0},{:.0}", w.x, w.y))).collect();
-        format!("T={:.0} desktop={:.1}% open={:.1}% healed={} worms={}/{} kills={} grenades={} clods={} piled={} ropes={} stuck={} players={} at {}", self.t_scene, self.terr.bare() * 100.0, self.terr.open() * 100.0, self.terr.healed,
+        format!("T={:.0} desktop={:.1}% open={:.1}% healed={} along={:.0}s worms={}/{} kills={} grenades={} clods={} piled={} ropes={} stuck={} players={} at {}", self.t_scene, self.terr.bare() * 100.0, self.terr.open() * 100.0, self.terr.healed, self.along,
             self.worms.iter().filter(|w| w.shown()).count(), self.worms.len(), self.kills, self.thrown, self.clods, self.piled, self.ropes, self.stuck, self.steered(0) as u8, at.join(" "))
     }
 }

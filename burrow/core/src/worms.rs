@@ -7,6 +7,10 @@ pub const GRAV: f32 = 0.09 * A;
 const WALK: f32 = 1.55 * V;
 const JUMP: f32 = 2.55 * V;
 pub const NODES: usize = 8;
+/// How far a body bends at each joint: cosine and sine.
+const BEND: (f32, f32) = (0.707, 0.707);
+/// How long a tail takes to swing after the rest, seconds.
+const EASE: f32 = 0.035;
 /// This long after stepping off an edge a player can still jump.
 pub const COYOTE: f32 = 6.0 / TICK;
 
@@ -34,25 +38,28 @@ pub struct Worm {
     pub face: f32, pub aim: (f32, f32), pub aimed: f32,
     pub health: f32, pub reload: f32, pub grounded: f32, pub hurt: f32, pub shown: f32,   // shown: seconds its health still shows
     pub rope: Rope, pub wish: Wish,
-    pub body: [(f32, f32); NODES], pub stick: f32,  // 1 while crawling upside down
+    pub body: [(f32, f32); NODES],
+    /// The body as it is drawn: the same, but it swings round rather than snapping over.
+    pub drawn: [(f32, f32); NODES], pub stick: f32,  // 1 while crawling upside down
     pub shove: f32, was: f32,            // pushing without getting on, and a slow follower of x
-    pub walk: f32, pub blink: f32, pub look: (f32, f32),
+    pub walk: f32, pace: f32, pub blink: f32, pub look: (f32, f32),
     pub tone: [f32; 3], pub biting: f32,
     pub gun: Gun, pub ammo: [u16; GUNS], pub load: [f32; GUNS],   // load: seconds until the magazine is in
     pub ai: Ai, pub player: bool, pub spare: f32,                // spare: seconds nothing hurts it
+    pub from: (f32, f32),                // where it was one fixed step ago, to draw it in between
     pub still: (f32, f32, f32),          // where it last got anywhere, and for how long
 }
 impl Worm {
     pub fn new() -> Self {
         Worm { life: Life::Out, x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, size: 0.0, grown: 0.7, face: 1.0, aim: (1.0, 0.0), aimed: 0.0, health: 100.0, reload: 0.0,
-            grounded: 9.0, hurt: 0.0, shown: 0.0, rope: Rope::default(), wish: Wish::default(), body: [(0.0, 0.0); NODES], stick: 0.0, shove: 0.0, was: 0.0, walk: 0.0, blink: 1.0, look: (1.0, 0.0),
-            tone: [120.0; 3], biting: 0.0, gun: Default::default(), ammo: MAG, load: [0.0; GUNS], ai: Ai::default(), player: false, spare: 0.0, still: (0.0, 0.0, 0.0) }
+            grounded: 9.0, hurt: 0.0, shown: 0.0, rope: Rope::default(), wish: Wish::default(), body: [(0.0, 0.0); NODES], drawn: [(0.0, 0.0); NODES], stick: 0.0, shove: 0.0, was: 0.0, walk: 0.0, pace: 0.0, blink: 1.0, look: (1.0, 0.0),
+            tone: [120.0; 3], biting: 0.0, gun: Default::default(), ammo: MAG, load: [0.0; GUNS], ai: Ai::default(), player: false, spare: 0.0, from: (0.0, 0.0), still: (0.0, 0.0, 0.0) }
     }
     pub fn alive(&self) -> bool { self.life == Life::Alive }
     pub fn shown(&self) -> bool { matches!(self.life, Life::Alive | Life::Crawl) }
     pub fn r(&self) -> f32 { 7.0 * self.grown }
     pub fn place(&mut self, x: f32, y: f32) {
-        self.x = x; self.y = y; self.vx = 0.0; self.vy = 0.0; self.body = [(x, y); NODES]; self.still = (x, y, 0.0); self.rope = Rope::default();
+        self.x = x; self.y = y; self.vx = 0.0; self.vy = 0.0; self.body = [(x, y); NODES]; self.drawn = self.body; self.from = (x, y); self.still = (x, y, 0.0); self.rope = Rope::default();
     }
     pub fn emerge(&mut self, x: f32, y: f32) { self.place(x, y); self.life = Life::Alive; self.size = 0.0; self.health = 100.0; self.reload = 0.5; self.ammo = MAG; self.load = [0.0; GUNS]; self.hurt = 0.0; self.stick = 0.0; self.ai = Ai::default() }
 }
@@ -138,10 +145,14 @@ impl World {
                 if n > 0 { w.biting = 1.0; self.dug += n; if self.rng.f() < 0.025 * n as f32 { self.crumble(w.x + dx * (r + 2.0), w.y + dy * (r + 2.0), -dx * 60.0, -dy * 40.0 - 30.0, 0.55) } }
                 if dx.abs() > 0.3 && wish.aim.is_none() { w.face = dx.signum() }
             }
+            // it leaves a track, also over the small gaps between letters
+            if w.biting > 0.3 { self.terr.track(w.x + dx * 2.0, w.y + dy * 2.0, r + 9.0) }
             // up only with something to climb, or a roof within a stretch
             let roof = dy < -0.3 && self.terr.solid(w.x + dx * (r + 13.0), w.y + dy * (r + 13.0));
             if !roped && (roof || near > 0) {
-                grip = roof || dy > -0.3 || ahead || near_x.abs() > 1.2;
+                // or in a tunnel, with a wall on either side to brace against
+                let snug = self.terr.solid(w.x - r - 5.0, w.y) && self.terr.solid(w.x + r + 5.0, w.y);
+                grip = roof || dy > -0.3 || ahead || near_x.abs() > 1.2 || snug;
                 let v = if w.player { WALK } else { 100.0 } * w.grown; let k = (h * 14.0).min(1.0);
                 if grip { w.vx += (dx * v - w.vx) * k; w.vy += (dy * v - w.vy) * k; w.vx += near_x * -2.0 * h; w.vy += near_y * -2.0 * h }
             }
@@ -156,11 +167,11 @@ impl World {
         // move in short hops and slide along whatever is there
         else { for _ in 0..n as i32 {
             w.x += w.vx * h / n; w.y += w.vy * h / n;
-            for _ in 0..3 {
+            for _ in 0..6 {
                 let (nx, ny, c) = touch(&self.terr, w.x, w.y, r);
                 if c == 0 || c == 12 { break }
                 let (nx, ny) = unit(nx, ny);
-                w.x += nx * 0.8; w.y += ny * 0.8;
+                w.x += nx * 0.4; w.y += ny * 0.4;
                 if ny < -0.45 { w.grounded = 0.0 }
                 let into = w.vx * nx + w.vy * ny;
                 if into < 0.0 { let b = if roped && into < -60.0 { 1.3 } else { 1.0 }; w.vx -= nx * into * b; w.vy -= ny * into * b }
@@ -187,7 +198,8 @@ impl World {
     pub fn trail(&mut self, i: usize, dt: f32) {
         let t = &self.terr; let w = &mut self.worms[i];
         let r = w.r(); let gap = 2.9 * w.grown * mix(0.3, 1.0, w.size);
-        let speed = hyp(w.vx, w.vy);
+        // evened out: against a wall the speed itself flutters, and the whole body with it
+        w.pace += (hyp(w.vx, w.vy) - w.pace) * (dt * 12.0).min(1.0); let speed = w.pace;
         w.walk += dt * (2.0 + speed * 0.13).min(17.0) * if speed > 8.0 || w.stick > 0.5 { 1.0 } else { 0.0 };
         if w.walk > 6283.1853 { w.walk -= 6283.1853 }   // whole turns, before the steps get lost in rounding
         w.body[0] = (w.x, w.y);
@@ -198,21 +210,25 @@ impl World {
             let ground = w.grounded < 0.1;
             if w.stick < 0.5 { if ground && speed < 30.0 { x -= w.face * 10.0 * dt }
                 let fall = if ground { 90.0 } else { 150.0 } * dt;
-                if !t.solid(x, y + nr * 0.85 + fall) { y += fall } else if t.solid(x, y + nr * 0.7) && !t.solid(x, y - nr) { y -= 60.0 * dt } }
+                // falling stops well above where lifting begins: with no gap between, it does both by turns
+                if !t.solid(x, y + nr * 0.9 + fall + 0.6) { y += fall } else if t.solid(x, y + nr * 0.7) && !t.solid(x, y - nr) { y -= (60.0 * dt).min(nr * 0.2) } }
             let (px, py) = w.body[k - 1];
             let (mut dx, mut dy) = (x - px, y - py);
             let d = hyp(dx, dy);
             let g = gap * (1.0 + 0.24 * (w.walk - k as f32 * 0.85).sin() * (speed / 60.0).min(1.0));
             if d < 0.01 { dx = -w.face; dy = 0.2 } else { dx /= d; dy /= d }
-            // no sharp folds: lean toward the line of the two before
-            if k > 1 { let (qx, qy) = w.body[k - 2]; let (lx, ly) = unit(px - qx, py - qy); if lx * dx + ly * dy < 0.55 { let u = unit(dx + lx * 0.5, dy + ly * 0.5); dx = u.0; dy = u.1 } }
+            // no sharp folds: at most this far off the line of the two before, and no jump on the way there
+            if k > 1 { let (qx, qy) = w.body[k - 2]; let (lx, ly) = unit(px - qx, py - qy);
+                if lx * dx + ly * dy < BEND.0 { let s = if lx * dy - ly * dx < 0.0 { -BEND.1 } else { BEND.1 }; dx = lx * BEND.0 - ly * s; dy = ly * BEND.0 + lx * s } }
             let (x, mut y) = (px + dx * g, py + dy * g);
-            // it lies on what it lies on, not half in it, and never below the screen
-            if w.stick < 0.5 {
-                for _ in 0..4 { if t.solid(x, y + nr * 0.9) && !t.solid(x, y - nr * 0.6) { y -= 0.6 } else { break } }
-                y = y.min(self.h - nr);
-            }
+            if w.stick < 0.5 { y = y.min(self.h - nr) }   // never below the screen
             w.body[k] = (x, y);
+        }
+        // eased about the head, so a body in a hurry keeps up with it
+        let k = 1.0 - (-dt / EASE).exp(); let (ox, oy) = w.drawn[0]; w.drawn[0] = w.body[0];
+        for q in 1..NODES {
+            let ((dx, dy), (bx, by)) = (w.drawn[q], w.body[q]);
+            w.drawn[q] = (w.x + mix(dx - ox, bx - w.x, k), (w.y + mix(dy - oy, by - w.y, k)).min(self.h - r * (1.0 - 0.055 * q as f32)));
         }
         w.blink -= dt;
         if w.blink < -0.13 { w.blink = self.rng.r(1.2, 5.0) }

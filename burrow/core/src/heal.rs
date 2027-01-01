@@ -12,6 +12,7 @@ pub const LOW: f32 = 0.235;
 pub const HIGH: f32 = 0.39;
 const WIDE: f32 = 0.32;      // from here on big holes heal too
 const PASS: f32 = 0.4;
+const WEAR: u8 = 6;          // every eighth pass
 const LAST: f32 = 0.06;      // the desktop: the crumbs of it that nobody needs to come for
 
 pub struct Heal {
@@ -69,12 +70,14 @@ impl Heal {
         let (x0, y0) = (tile % t.tw * TILE, tile / t.tw * TILE);
         let (x1, y1) = ((x0 + TILE).min(w), (y0 + TILE).min(h));
         let regrow = t.pend[tile] && (self.round as usize + tile) % 8 == 0;
-        if !regrow && !t.woke[tile] && t.air[tile] == 0 && !(last && t.bare[tile] > 0) { return }
+        if !regrow && !t.woke[tile] && !t.marked[tile] && t.air[tile] == 0 && !(last && t.bare[tile] > 0) { return }
         t.woke[tile] = false;
         let mut hit = (usize::MAX, 0usize, usize::MAX, 0usize);   // what changed
         macro_rules! touch { ($x:expr, $y:expr) => { hit = (hit.0.min($x), hit.1.max($x), hit.2.min($y), hit.3.max($y)) } }
         let (mut air, mut pit, mut bare, mut left, mut pend) = (0u32, 0u32, 0u32, 0u32, false);
         let drift = ((now * 0.0006) % 32.0) as f32;
+        // tunnel marks in the earth wear off in a couple of minutes, oldest first; on the desktop they stay
+        let wear = t.marked[tile] && (self.round as usize + tile) % 8 == 3; let mut marked = false;
         let creep = (now * 0.012 % 32.0) as f32;
         let thin = t.air[tile] > 0 && (self.round as usize + tile) % 3 == 0;
         let rate = 255.0 * PASS * mix(1.2, 3.2, press);
@@ -87,13 +90,14 @@ impl Heal {
                 let g = t.px[p + 1];
                 if g < 255 {
                     // still the desktop: only worms change it, until there is next to nothing left of it
-                    bare += 1;
+                    bare += 1; marked |= t.px[p + 3] < 255;
                     if r >= 128 && f & SHAPE != 0 { left += 1 }
                     if !t.firm(i) { air += 1 }
                     let by = |x: usize, y: usize| t.px[(y * w + x) * 4 + 1] >= 200;
                     if last && (g > 0 || x > 0 && by(x - 1, y) || x + 1 < w && by(x + 1, y) || y > 0 && by(x, y - 1) || y + 1 < h && by(x, y + 1)) { t.px[p + 1] = g.saturating_add(30); touch!(x, y) }
                     continue
                 }
+                let m = t.px[p + 3]; if m < 255 { marked = true; if wear { t.px[p + 3] = m.saturating_add(WEAR); touch!(x, y) } }
                 if r < 255 {
                     if r < 128 { air += 1; pit += 1 }
                     if thin && r > 24 && t.sliver(x, y) { t.px[p] = r.saturating_sub(110); touch!(x, y); continue }
@@ -122,7 +126,7 @@ impl Heal {
                     if keep.iter().any(|q| { let (a, b) = (fx - q.0, fy - q.1); a * a + b * b < q.2 * q.2 }) { continue }
                     let add = rate * rng.f() * smooth(0.34, 0.8, s) * 1.9 * (0.5 + noise.at(fx / 7.0, fy / 7.0)) * (1.0 + narrow * 0.6);
                     let v = (r as f32 + add).min(255.0) as u8;
-                    if r < 128 { t.px[p + 2] = t.px[p + 2].min(30); if v >= 128 { t.healed += 1 } }
+                    if r < 128 { t.px[p + 2] = t.px[p + 2].min(30); if v >= 128 { t.healed += 1; t.px[p + 3] = 255 } }
                     t.px[p] = v; t.flags[i] |= PEND; pend = true; touch!(x, y);
                     // the ground beside it grows back along with it, so no seam shows
                     for yy in y.saturating_sub(4).max(y0)..(y + 5).min(y1) { for q in yy * w + x.saturating_sub(4).max(x0)..yy * w + (x + 5).min(x1) { let (a, b) = (q as i32 - (yy * w + x) as i32, yy as i32 - y as i32); if a * a + b * b < 18 && t.flags[q] & BLOCK == 0 { t.flags[q] |= PEND } } }
@@ -154,7 +158,7 @@ impl Heal {
                 }
             }
         }
-        t.air[tile] = air; t.pit[tile] = pit; t.bare[tile] = bare; t.left[tile] = left; t.pend[tile] = pend;
+        t.air[tile] = air; t.pit[tile] = pit; t.bare[tile] = bare; t.left[tile] = left; t.pend[tile] = pend; t.marked[tile] = marked;
         if hit.0 != usize::MAX { t.mark(hit.0, hit.2, hit.1 + 1, hit.3 + 1) }
     }
 }

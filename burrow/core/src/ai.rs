@@ -70,6 +70,8 @@ impl World {
                 a.turn += dt * 1.7;
                 let b = (a.turn.sin() + (a.turn * 0.43 + i as f32).sin()) * 0.45;
                 let d = (dx * b.cos() - dy * b.sin(), dx * b.sin() + dy * b.cos());
+                // somebody has dug here before: along there as far as it goes the right way, then on through the ground
+                let d = match self.tunnel_way(x, y, dx, dy) { Some(q) => { self.along += dt; q } None => d };
                 wish.dig = Some(d);
                 if d.0.abs() > 0.3 { wish.mx = d.0.signum() * 0.8 }
                 // open air between here and there
@@ -158,6 +160,19 @@ impl World {
         wish.aim = Some(q); wish.fire = true;
     }
 
+    /// Sets a worm digging toward a place (for tests).
+    pub fn send(&mut self, i: usize, x: f32, y: f32) { let a = &mut self.worms[i].ai; a.mood = Mood::Dig; a.tx = x; a.ty = y; a.left = 1.0; a.fire = 9.0 }
+    /// The way along a tunnel that leads nearest to a direction, if there is one within reach.
+    fn tunnel_way(&self, x: f32, y: f32, dx: f32, dy: f32) -> Option<(f32, f32)> {
+        let mut best = (0.75, None);
+        for k in -5..=5 {
+            let (s, c) = (k as f32 * 0.24).sin_cos(); let q = (dx * c - dy * s, dx * s + dy * c);
+            let mut seen = 1.0f32; for d in [15.0, 24.0, 33.0] { seen = seen.min(self.terr.tunnel(x + q.0 * d, y + q.1 * d)) }
+            if seen < 0.12 { continue }
+            let v = c + 0.5 + 0.25 * seen; if v > best.0 { best = (v, Some(q)) }
+        }
+        best.1
+    }
     fn flee(&mut self, a: &mut Ai, x: f32, y: f32) {
         a.mood = Mood::Dig; a.left = 6.0; a.wait = 0.0;
         for _ in 0..12 {
@@ -224,7 +239,7 @@ impl World {
                     let k = self.rng.f() * 6.283; let d = self.rng.r(110.0, 520.0);
                     let (tx, ty) = (clamp(x + k.cos() * d, 24.0, self.w - 24.0), clamp(y + k.sin() * d * 0.6, self.top + 24.0, self.h - 18.0));
                     if self.terr.hard(tx, ty) { continue }
-                    let s = self.rng.f() * 0.8 + if self.terr.solid(tx, ty) { 1.0 } else { 0.0 } - self.terr.stony(tx, ty) * 0.7 - if self.terr.hard((x + tx) * 0.5, (y + ty) * 0.5) { 2.0 } else { 0.0 }
+                    let s = self.rng.f() * 0.8 + if self.terr.solid(tx, ty) { 1.0 } else if self.terr.tunnel(tx, ty) > 0.2 { 1.25 } else { 0.0 } - self.terr.stony(tx, ty) * 0.7 - if self.terr.hard((x + tx) * 0.5, (y + ty) * 0.5) { 2.0 } else { 0.0 }
                         + (hyp(a.home.0 - x, a.home.1 - y) - hyp(a.home.0 - tx, a.home.1 - ty)) / 260.0;
                     if s > best { best = s; a.tx = tx; a.ty = ty }
                 }

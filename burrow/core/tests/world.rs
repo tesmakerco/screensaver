@@ -60,7 +60,7 @@ fn echo(a: &[f32], b: &[f32], cw: usize, ch: usize) -> f32 {
     let ink: Vec<f32> = s.iter().step_by(3).map(|v| *v as f32).collect();
     let stone: Vec<f32> = w.terr.stone.iter().map(|v| *v as f32).collect();
     let mut t = 0.0; while !bw_covered(&mut w) { w.step(&frame(t, 1.0 / 30.0, false, false)); t += 1.0 / 30.0; assert!(t < 2400.0, "the worms never got to all of it: {}", w.stats()) }
-    println!("desktop gone after {:.0} min", t / 60.0); assert!(w.terr.px.chunks(4).all(|p| p[1] == 255 && p[3] == 255));
+    println!("desktop gone after {:.0} min", t / 60.0); assert!(w.terr.px.chunks(4).all(|p| p[1] == 255));
     let solid: Vec<f32> = w.terr.px.chunks(4).map(|p| p[0] as f32).collect(); let hard: Vec<f32> = w.terr.px.chunks(4).map(|p| p[2] as f32).collect();
     let (a, b, c) = (echo(&ink, &stone, cw, ch), echo(&ink, &solid, cw, ch), echo(&ink, &hard, cw, ch));
     println!("letters echoed: stone map {a:.3}, solidity at veil 1 {b:.3}, hardness at veil 1 {c:.3} (letters themselves 1.000)");
@@ -336,4 +336,59 @@ fn pair(gun: Gun) -> World {
     w.burst(600.0, 400.0, 0.0, 0.0, 7.0, [150.0; 3]);
     assert!(w.bits.iter().all(|b| matches!(b.kind, bits::Kind::Dust | bits::Kind::Crumb)));
     w.joined = true; w.blast(600.0, 400.0, BLAST, 0, 0); assert!(w.bits.iter().any(|b| b.kind == bits::Kind::Glow));
+}
+/// Bodies used to shake: what lets a tail fall and what lifts it off the ground did not agree.
+#[test] fn bodies_lie_still_and_do_not_shake() {
+    for hz in [60.0f32, 165.0] {
+        let mut w = world(800, 500, &[], 7); let mut past: Vec<Vec<[(f32, f32); NODES]>> = vec![vec![]; w.worms.len()]; let (mut n, mut bad) = (0u32, 0u32);
+        for k in 0..(hz * 260.0) as u32 {
+            w.step(&frame(k as f32 / hz, 1.0 / hz, false, false));
+            for (i, q) in w.worms.iter().enumerate() {
+                let p = &mut past[i]; if !q.shown() { p.clear(); continue }
+                p.push(q.drawn); if p.len() < 3 { continue } if p.len() > 3 { p.remove(0); }
+                n += 1; bad += (0..NODES).any(|j| { let v = |a: usize| (p[a + 1][j].0 - p[a][j].0, p[a + 1][j].1 - p[a][j].1); let (a, b) = (v(0), v(1)); a.0 * b.0 + a.1 * b.1 < 0.0 && hyp(a.0, a.1).min(hyp(b.0, b.1)) > 0.5 }) as u32;
+            }
+        }
+        let share = bad as f32 / n as f32; println!("{hz} Hz: a joint jumps back in {:.2}% of frames", share * 100.0);
+        assert!(share < 0.02);
+    }
+}
+/// Solid earth with a worm in the middle.
+fn block(seed: u32) -> World {
+    let mut w = world(600, 300, &[], seed);
+    for p in w.terr.px.chunks_mut(4) { p[0] = 255; p[1] = 255; p[2] = 0; p[3] = 255 }
+    let q = &mut w.worms[0]; q.place(300.0, 300.0); q.life = Life::Alive; q.grown = 1.0; w
+}
+#[test] fn digging_leaves_a_tunnel_that_shows() {
+    let mut w = block(1);
+    for _ in 0..240 { w.worms[0].wish = Wish { mx: 1.0, ..Default::default() }; w.move_worm(0, 1.0 / 120.0) }
+    let x = w.worms[0].x; assert!(x > 400.0, "{x}");
+    for k in 1..8 { let a = mix(310.0, x, k as f32 / 8.0); assert!((0..5).any(|d| w.terr.tunnel(a, 300.0 - d as f32 * 3.0) > 0.8), "nothing to see at {a}") }
+    let wall = w.terr.idx(350.0, 300.0 - 7.0 - 5.0); assert!(w.terr.px[wall * 4 + 3] < 250, "the ground beside it is marked too");
+    assert!(w.terr.tunnel(310.0, 200.0) == 0.0);
+    // dirt thrown in covers it, a blast wipes it
+    let noise = Noise::new(&mut Rng::new(3)); w.terr.lump(350.0, 300.0, 20.0, &noise, 0.0, &[]); assert_eq!(w.terr.px[w.terr.idx(350.0, 300.0) * 4 + 3], 255);
+    w.terr.crater(390.0, 300.0, 20.0, &noise, 0.0); assert!(w.terr.tunnel(390.0, 300.0) == 0.0);
+}
+#[test] fn a_worm_takes_the_tunnel_it_finds() {
+    // a tunnel bends round to the right; the way there is a little below the straight line
+    let mut better = 0;
+    for seed in 1..=6 {
+        let run = |dug: bool| {
+            let mut w = block(seed); w.terr.dig(300.0, 300.0, 11.0, 60000.0);
+            if dug { let mut x = 300.0; while x < 520.0 { let y = 300.0 + 34.0 * smooth(300.0, 380.0, x); w.terr.dig(x, y, 10.5, 60000.0); w.terr.track(x, y, 14.0); x += 2.0 } }
+            w.worms[0].ai = Default::default(); w.along = 0.0; let mut t = 0.0;
+            while w.worms[0].x < 500.0 && t < 12.0 { w.send(0, 540.0, 330.0); let wish = w.think(0, 1.0 / 60.0); w.worms[0].wish = wish; for _ in 0..2 { w.move_worm(0, 1.0 / 120.0) } t += 1.0 / 60.0 }
+            (t, w.along, w.dug)
+        };
+        let (a, b) = (run(true), run(false)); println!("tunnel: {a:.1?}  none: {b:.1?}");
+        assert!(a.0 < 12.0 && a.1 > 0.5 && b.1 < a.1); better += (a.2 * 2 < b.2) as u32;
+    }
+    assert!(better >= 5, "it digs far less where somebody has dug before");
+}
+#[test] fn tunnel_marks_wear_off_in_the_earth() {
+    let mut w = block(4); for q in &mut w.worms { q.life = Life::Out } w.dir = Default::default();
+    w.terr.track(700.0, 200.0, 30.0); let i = w.terr.idx(700.0, 200.0) * 4 + 3; let first = w.terr.px[i]; assert!(first < 60);
+    let mut half = 0; for k in 0..30 * 200 { w.step(&frame(10.0, 1.0 / 30.0, false, false)); if k == 30 * 40 { half = w.terr.px[i] } }
+    assert!(half > first && half < 200, "{first} {half}"); assert_eq!(w.terr.px[i], 255);
 }

@@ -1,7 +1,8 @@
 #version 440
 // The screen turning to earth, and the earth being dug. `state` holds one texel
 // per 2 px cell, put there by the Rust side: r = solid (0 air), g = how far this
-// spot has turned to earth, b = how hard it is (stones). Dirt lands as earth at
+// spot has turned to earth, b = how hard it is (stones),
+// a = 1 less how plainly a worm has dug along here (tunnels). Dirt lands as earth at
 // once; only the last scraps of desktop between it go through what is in between.
 //   untouched and solid   nothing is drawn, the live screen shows
 //   untouched, dug        a hole with the painted-out backdrop in it
@@ -28,6 +29,7 @@ layout(binding = 4) uniform sampler2D plain;
 layout(binding = 5) uniform sampler2D shot;
 
 vec3 cell(vec2 p) { return texture(state, p / cells).rgb; }
+float track(vec2 p) { return 1.0 - texture(state, p / cells).a; }
 
 void main() {
     // Bulges: look a little further down, so what is there moves up.
@@ -46,7 +48,8 @@ void main() {
 
     // four looks around the spot, which rounds the cells off
     vec3 st = 0.25 * (cell(p + vec2(-1.0, -1.0)) + cell(p + vec2(1.0, -1.0)) + cell(p + vec2(-1.0, 1.0)) + cell(p + vec2(1.0, 1.0)));
-    if (st.r > 0.998 && st.g < 0.002 && closed <= 0.0 && swell <= 0.0) { fragColor = vec4(0.0); return; }
+    float way = 0.25 * (track(p + vec2(-1.0, -1.0)) + track(p + vec2(1.0, -1.0)) + track(p + vec2(-1.0, 1.0)) + track(p + vec2(1.0, 1.0)));
+    if (way < 0.004 && st.r > 0.998 && st.g < 0.002 && closed <= 0.0 && swell <= 0.0) { fragColor = vec4(0.0); return; }
 
     vec3 near = texture(dust, p / 256.0).rgb;
     vec3 wide = texture(dust, p / vec2(1570.0, 1130.0)).rgb;
@@ -94,9 +97,22 @@ void main() {
     float by = max(max(u1.g, u2.g), max(l.g, r.g));
     if (ripe < 1.0) hole = mix(bare * mix(1.0, 0.4 + 0.6 * dark, by), hole, ripe);
 
+    // Where worms have dug: packed clay, a little warmer than the ground about, lighter than the
+    // back wall of an open cave and darker than what is still solid. On the desktop it lies over
+    // whatever is there, so the way shows also where there was nothing to dig out.
+    // There it is a shallow groove with a crumbly rim: shaded under its upper edge, lit at the lower.
+    float rim = (near.r - 0.5) * 0.62 + (fine.r - 0.5) * 0.34, dip = track(p - vec2(0.0, 3.0)) - track(p + vec2(0.0, 3.0));
+    float groove = smoothstep(0.64, 0.82, way + rim * 0.55 * step(0.004, way)) * smoothstep(0.0, 0.25, way);
+    way = smoothstep(0.06, 0.62, way + rim * 0.3 * step(0.004, way)) * min(1.0, 0.25 + way);
+    vec3 clay = earth * vec3(1.10, 0.97, 0.84) * (0.70 + 0.10 * soft + (near.r - 0.5) * 0.16 + (near.g - 0.5) * 0.12 + near.b * 0.10);
+    vec3 scrape = earth * vec3(1.08, 0.97, 0.86) * (0.74 + (near.r - 0.5) * 0.34 + (near.g - 0.5) * 0.30 + near.b * 0.30 + fine.b * 0.22) * clamp(1.0 + 1.1 * dip, 0.45, 1.6);
+    hole = mix(mix(hole, scrape, groove * 0.80), mix(hole, clay * mix(1.0, dark, 0.6), way * 0.92), ripe);
+    ground = mix(ground, ground * vec3(0.80, 0.70, 0.60), way * 0.75 * ripe);
+
     // Bottom to top: the lifted picture, the earth over it, the opening through both.
     vec4 c = vec4(0.0);
     if (swell > 0.0 && cover < 1.0) c = vec4(clamp(texture(shot, p / size).rgb * (1.0 + 0.035 * slope) + 0.004 * slope, 0.0, 1.0), 1.0) * swell;
+    c = mix(c, vec4(scrape, 1.0), groove * 0.80 * (1.0 - cover));
     c = mix(c, vec4(ground, 1.0), cover);
     c = mix(vec4(hole, 1.0), c, solid);
     // just enough noise that dark, slow gradients do not band

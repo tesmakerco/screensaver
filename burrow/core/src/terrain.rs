@@ -1,4 +1,5 @@
-//! The ground: one RGBA cell per 2 px (solidity, earth, hardness, 255), kept in
+//! The ground: one RGBA cell per 2 px (solidity, earth, hardness, and
+//! 255 less how plainly a worm has dug along here), kept in
 //! tiles of 128 so only what changed is uploaded.
 use crate::{contrast::Relief, util::*};
 
@@ -6,6 +7,7 @@ pub const TILE: usize = 128;
 pub const CELL: f32 = 2.0;
 pub const BLOCK: u8 = 1;   // part of a video hole: never dug, never drawn over
 pub const SHAPE: u8 = 2;   // stands out on the untouched desktop
+pub const TRACK: f32 = 220.0; // a tunnel mark at its plainest
 pub const PEND: u8 = 4;    // healed soil whose stone has not grown back yet
 
 const AROUND: [(i32, i32); 16] = [(4, 0), (4, 2), (3, 3), (2, 4), (0, 4), (-2, 4), (-3, 3), (-4, 2), (-4, 0), (-4, -2), (-3, -3), (-2, -4), (0, -4), (2, -4), (3, -3), (4, -2)];
@@ -20,6 +22,8 @@ pub struct Terrain {
     /// Per tile, at its last pass: open cells, those of them in earth, cells that are still
     /// desktop, and those of them that stand out; then touched since, and stone to come.
     pub air: Vec<u32>, pub pit: Vec<u32>, pub bare: Vec<u32>, pub left: Vec<u32>, pub woke: Vec<bool>, pub pend: Vec<bool>,
+    /// Per tile: there are tunnel marks in its earth, which wear off.
+    pub marked: Vec<bool>,
     pub cells: f32, pub healed: u64,
 }
 
@@ -37,7 +41,7 @@ impl Terrain {
         }
         let cells = flags.iter().filter(|f| **f & BLOCK == 0).count().max(1) as f32;
         Terrain { w, h, tw, th, px, flags, stamp: vec![0; n], now: 0, stone,
-            dirty: vec![true; tw * th], air: vec![0; tw * th], pit: vec![0; tw * th], bare: vec![u32::MAX / 4096; tw * th], left: vec![0; tw * th], woke: vec![true; tw * th], pend: vec![false; tw * th], cells, healed: 0 }
+            dirty: vec![true; tw * th], air: vec![0; tw * th], pit: vec![0; tw * th], bare: vec![u32::MAX / 4096; tw * th], left: vec![0; tw * th], woke: vec![true; tw * th], pend: vec![false; tw * th], marked: vec![false; tw * th], cells, healed: 0 }
     }
     pub fn open(&self) -> f32 { self.air.iter().map(|a| *a as u64).sum::<u64>() as f32 / self.cells }
     /// Share of the screen that is still desktop, and share of the earth that is dug.
@@ -100,6 +104,24 @@ impl Terrain {
             self.dirty[ty * self.tw + tx] = true; self.woke[ty * self.tw + tx] = true;
         } }
     }
+    /// A worm has dug through here: the ground around changes colour, what is dug and what is not.
+    pub fn track(&mut self, x: f32, y: f32, r: f32) {
+        let (cx, cy, r) = (x / CELL - 0.5, y / CELL - 0.5, r / CELL);
+        let Some((x0, y0, x1, y1)) = self.span(cx, cy, r) else { return };
+        let mut any = false;
+        for yy in y0..y1 { for xx in x0..x1 {
+            let i = yy * self.w + xx;
+            if self.flags[i] & BLOCK != 0 { continue }
+            let v = 255 - (TRACK * clamp((r - hyp(xx as f32 - cx, yy as f32 - cy)) / 2.6, 0.0, 1.0)) as u8;
+            if v < self.px[i * 4 + 3] { self.px[i * 4 + 3] = v; any = true }
+        } }
+        if any {
+            self.mark(x0, y0, x1, y1);
+            for ty in y0 / TILE..=(y1 - 1) / TILE { for tx in x0 / TILE..=(x1 - 1) / TILE { self.marked[ty * self.tw + tx] = true } }
+        }
+    }
+    /// How plainly it shows that a worm has dug here and nothing has filled it since, 0..1.
+    pub fn tunnel(&self, x: f32, y: f32) -> f32 { if self.solid(x, y) { return 0.0 } (255 - self.px[self.idx(x, y) * 4 + 3]) as f32 / TRACK }
     /// Take `amount` of solidity off a circle (px), less where it is stone. Returns cells opened.
     pub fn dig(&mut self, x: f32, y: f32, r: f32, amount: f32) -> u32 {
         let (cx, cy, r) = (x / CELL - 0.5, y / CELL - 0.5, r / CELL);
@@ -130,6 +152,7 @@ impl Terrain {
             let reach = r * (1.0 - 0.5 * self.px[p + 2] as f32 / 255.0) + (noise.at(xx as f32 / 6.0 + salt, yy as f32 / 6.0) - 0.5) * r * 0.22;
             let v = (clamp((d - reach) / 1.6 + 0.5, 0.0, 1.0) * 255.0) as u8;
             if v < self.px[p] { if v < 128 && self.px[p] >= 128 { n += 1 } self.px[p] = v }
+            if d < reach + 2.5 { self.px[p + 3] = 255 }
             if d < reach + 1.0 { self.stamp[i] = self.now }
         } }
         self.mark(x0, y0, x1, y1);
@@ -153,6 +176,7 @@ impl Terrain {
                 if self.px[p] < 128 { self.px[p + 2] = self.px[p + 2].min(30); if v >= 128 { n += 1 } }
                 self.px[p] = v; self.flags[i] |= PEND;
             }
+            if v >= 128 { self.px[p + 3] = 255 }
             self.stamp[i] = self.now;
         } }
         // Plain desktop right beside it is air from now on, so that the lump has an edge. Two

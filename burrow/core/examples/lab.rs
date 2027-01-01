@@ -5,6 +5,7 @@
 //!   lab bench  SHOT.ppm FOG.ppm
 //!   lab fight  SEED play|noplay                  a minute and a half of play, counted
 //!   lab clear  W H SPEED SEED                    how long the desktop lasts
+//!   lab tails  SEED [HZ]                         how much bodies shake
 //!   lab eyes   OUTDIR SEED                       what the eyes left behind do
 use burrow_core::{draw::Vertex, *};
 use std::io::Write;
@@ -177,6 +178,27 @@ if f % 240 == 0 { w.key(1, true) } if f % 240 == 200 { w.key(1, false) } if f % 
                 w.step(&frame(t, 1.0 / 60.0, false)); t += 1.0 / 60.0; let e = at(&w); if e.is_empty() { break }
                 if k % 30 == 0 { let (iw, ih, d) = render(&w, &s, &f, &f, (e[0].0 - 45.0, e[0].1 - 32.0, 90.0, 60.0), 5.0); write_ppm(&format!("{}/e{:02}.ppm", a[1], k / 30), iw, ih, &d); println!("{:.0} {e:.1?}", t) }
             }
+        }
+        // tails SEED: how much bodies shake. A joint that moves back against its own last move, frame to frame.
+        "tails" => {
+            let (cw, ch) = (800, 500); let s = synthetic(cw, ch); let f = fog_of(&s, cw, ch);
+            let mut w = World::new(cw, ch, 1600.0, 1000.0, &s, &f, &[], 0.0, a[1].parse().unwrap(), 4.0); let n = w.worms.len();
+            let mut past: Vec<Vec<[(f32, f32); worms::NODES]>> = vec![vec![]; n]; let mut sum = [0.0f64; worms::NODES]; let (mut m, mut bad) = (0u64, 0u64); let mut by = std::collections::BTreeMap::new();
+            let hz: f32 = arg(2).map_or(60.0, |v| v.parse().unwrap()); for k in 0..(hz * 400.0) as u32 {
+                w.step(&frame(k as f32 / hz, 1.0 / hz, false));
+                for (i, q) in w.worms.iter().enumerate() {
+                    if !q.shown() { past[i].clear(); continue }
+                    past[i].push(q.drawn); if past[i].len() > 3 { past[i].remove(0); } if past[i].len() < 3 { continue }
+                    let p = &past[i]; let mut worst = 0.0f32;
+                    for j in 0..worms::NODES {
+                        let v = |a: usize| (p[a + 1][j].0 - p[a][j].0, p[a + 1][j].1 - p[a][j].1); let (u, v) = (v(0), v(1));
+                        let turn = if u.0 * v.0 + u.1 * v.1 < 0.0 { u.0.hypot(u.1).min(v.0.hypot(v.1)) } else { 0.0 };
+                        sum[j] += turn as f64; worst = worst.max(turn);
+                    }
+                    m += 1; let e = by.entry((q.ai.mood as u8, q.grounded < 0.1)).or_insert((0u32, 0u32)); e.0 += 1; if worst > 0.5 { bad += 1; e.1 += 1 }
+                }
+            }
+            println!("back and forth per joint, px a frame: {:.3?}; frames with a joint shaking over half a px: {:.1}%  {by:?}", sum.map(|v| v / m as f64), bad as f64 * 100.0 / m as f64);
         }
         "bench" => {
             let (cw, ch, shot, fog) = load(&a[1], &a[2]);
