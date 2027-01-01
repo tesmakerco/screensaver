@@ -22,18 +22,18 @@ export T=$(mktemp -d /tmp/locktest-scene-XXXX); [ -d "$T" ] || exit 1
 mkdir -p $T/run $T/s $T/home/.local/share/scenesaver/vivariums/broken; chmod 700 $T/run; cp -r $B/../../shell $T/q
 sed -i -e 's/^    PanelWindow {/    FloatingWindow { implicitWidth: 800; implicitHeight: 600/' -e '/^ *WlrLayershell\./d' -e '/^ *exclusionMode:/d' -e '/^ *anchors { *top: true/d' $T/q/shell.qml
 echo 'function frame() { nothing.here() }' > $T/home/.local/share/scenesaver/vivariums/broken/scene.js
-echo '{"format": 1, "name": "Broken", "about": "It breaks."}' > $T/home/.local/share/scenesaver/vivariums/broken/vivarium.json
+echo '{"format": 1, "name": "Broken", "about": "It breaks.", "settings": [{"id": "flakes", "type": "choice", "name": "Flakes", "default": "deep", "options": [{"value": "deep", "label": "Deep"}, {"value": "flat", "label": "Flat"}]}]}' > $T/home/.local/share/scenesaver/vivariums/broken/vivarium.json
 HOME=$T/home XDG_RUNTIME_DIR=$T/run PATH=$B/bin:$PATH python3 -B - $B/../../bin/scenesaver $T/s/scene.json <<'P'
 import importlib.machinery, importlib.util, json, shutil, sys
 load = importlib.machinery.SourceFileLoader("launcher", sys.argv[1]); S = importlib.util.module_from_spec(importlib.util.spec_from_loader("launcher", load)); load.exec_module(S)
 S.hypr = lambda what: [{"name": "one", "scale": 1, "width": 800, "height": 600, "x": 0, "y": 0, "activeWorkspace": {"id": 1}}] if what == "monitors" else []
-S.prepare("broken", True, S.load_config() if hasattr(S, "load_config") else {})
+S.prepare("broken", True, S.load_config())
 info = json.loads((S.RUNTIME / "scene.json").read_text())
 info["screens"] = {name: info["screens"]["one"] for name in ("", "offscreen", "one")}
 open(sys.argv[2], "w").write(json.dumps(info))
 P
-HOME=$T/home PATH=$B/bin:$PATH SCENESAVER_DIR=$T/s XDG_RUNTIME_DIR=$T/run QT_QPA_PLATFORM=offscreen QML_IMPORT_PATH=$B/../../box/import QML2_IMPORT_PATH=$B/../../box/import SCENESAVER_TEST=1 SCENESAVER_WARP=6 timeout 14 qs -p $T/q > $T/log 2>&1
-grep -q 'nothing is not defined' $T/log && grep -q 'showing snow' $T/log && grep -aqE 'snow t=[0-9]+ mean=[0-9]' $T/log || { bad=1; echo "scene: FAILED, no snow for one that breaks"; tail -8 $T/log; }
+HOME=$T/home PATH=$B/bin:$PATH SCENESAVER_DIR=$T/s XDG_RUNTIME_DIR=$T/run QT_QPA_PLATFORM=offscreen QML_IMPORT_PATH=$B/../../box/import QML2_IMPORT_PATH=$B/../../box/import SCENESAVER_TEST=1 SCENESAVER_WARP=30 timeout 17 qs -p $T/q > $T/log 2>&1
+grep -q 'nothing is not defined' $T/log && grep -q 'showing snow' $T/log && grep -aqE 'snow t=[0-9]+ mean=[0-9].* landed=[1-9]' $T/log || { bad=1; echo "scene: FAILED, no snow for one that breaks"; tail -8 $T/log; }
 rm -rf $T
 # what the scenes read from shell.qml has to be there: a missing one is silently undefined
 # (paused comes from the bench)

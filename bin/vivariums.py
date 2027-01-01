@@ -243,12 +243,14 @@ def read(folder, ours=False):
         return None, [f"{links[0]} is a link. Put the real one there"]
     try:
         path = folder / "vivarium.json"
+        if not path.is_file():      # a pipe would keep us waiting
+            return None, ["there is no vivarium.json"]
         if path.stat().st_size > 200_000:
             return None, ["vivarium.json is over 200 KB"]
         w = json.loads(path.read_text())
     except OSError:
         return None, ["there is no vivarium.json"]
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:
         return None, [f"vivarium.json is not JSON: {e}"]
     try:
         bad = problems(w, ours)
@@ -409,7 +411,7 @@ def check(target, seconds=30, play=None, picture=None, sets=(), look=None, speed
         return ["NO  " + b for b in bad] or [f"OK  {target} is built in, its vivarium.json is right"], not bad
     if not folder.is_dir():
         return [f"NO  there is no folder {target}, and none of that name in {MINE}"], False
-    w, bad = read(folder.resolve())
+    w, bad = read(folder if folder.is_symlink() else folder.resolve())
     if bad:
         return ["NO  " + b for b in bad], False
     lines = [f"OK  vivarium.json: {w['name']}, {len(w['settings'])} settings, {len(w['looks'])} looks"]

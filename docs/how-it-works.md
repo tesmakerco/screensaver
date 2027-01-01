@@ -85,7 +85,7 @@ Other commands: `scenesaver status`, `scenesaver get`,
    lock screen (with `lockWaits` off the scene ends there and then).
 5. Screen off: at that time the screens go dark and the scene ends.
 
-Started from the applet (**Start**), middle-clicking the applet (which uses the season scene), or
+Started from the applet (**Try it now**), middle-clicking the applet (which uses the season scene), or
 `scenesaver start [snow|wet|burrow]`, it is interactive at once.
 
 ## A video playing
@@ -117,7 +117,7 @@ through its normal times as if there were no hold (*What counts as a video*, bel
   starts again from a fresh capture without the gap. Normal idle and lock
   timing applies from there.
 - While the video plays, nothing locks and the screens stay on.
-- Pressing **Start** in the applet while a video plays also leaves that window
+- Pressing **Try it now** in the applet while a video plays also leaves that window
   clear.
 
 **What counts as a video (2026-12-24, `is_video`):** holding the screen awake is

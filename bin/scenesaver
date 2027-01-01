@@ -1049,7 +1049,12 @@ def on_vivariums(cmd, args):
             if args[i] == "--play":
                 want["play"] = True
             elif args[i] in names and i + 1 < len(args):
-                want[names[args[i]]] = float(args[i + 1]) if args[i] in ("--seconds", "--speed") else args[i + 1]
+                want[names[args[i]]] = args[i + 1]
+                if args[i] in ("--seconds", "--speed"):
+                    try:
+                        want[names[args[i]]] = float(args[i + 1])
+                    except ValueError:
+                        return no(f"{args[i]} takes a number, not {args[i + 1]}")
                 i += 1
             elif args[i] == "--set" and i + 1 < len(args):
                 want["sets"].append(args[i + 1])

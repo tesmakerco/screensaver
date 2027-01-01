@@ -59,7 +59,8 @@ Item {
   onHeightChanged: if (waiting) begin()
 
   // What is set on this vivarium's own page in the applet (vivariums/*/vivarium.json).
-  function opt(key, usual) { return app && app.opt ? app.opt(key, usual) : usual }
+  // Standing in for one that broke, those are somebody else's settings: keep to the usual.
+  function opt(key, usual) { return app && app.sceneFileName !== undefined && app.sceneFileName !== "Snow.qml" ? usual : app && app.opt ? app.opt(key, usual) : usual }
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v) }
 
   function begin() {
