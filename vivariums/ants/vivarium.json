@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "name": "Ants",
+  "by": "built in",
+  "version": 1,
+  "about": "An ant finds your screen, then tells the others. They carry your words off to the nest, piece by piece.",
+  "start": "quiet",
+  "sees": "picture",
+  "uses": ["takeover", "play"],
+  "goal": "Nobody wins. Feed the ants, or bother them.",
+  "controls": [
+    ["Click", "drop a crumb"],
+    ["Right click", "blow them away"]
+  ],
+  "tips": [
+    "They go for crumbs before your words.",
+    "The nest grows with everything they bring home."
+  ],
+  "settings": [
+    { "id": "colony", "type": "slider", "name": "Ants", "note": "How many there are once the whole colony is out.", "default": 160, "min": 40, "max": 400, "step": 20 },
+    { "id": "kind", "type": "choice", "name": "Kind", "default": "black",
+      "options": [{ "value": "black", "label": "Black" }, { "value": "red", "label": "Red" }, { "value": "ghost", "label": "Ghost" }] },
+    { "id": "size", "type": "slider", "name": "Ant size", "default": 100, "min": 60, "max": 220, "step": 20, "unit": "%" },
+    { "id": "trails", "type": "switch", "name": "Show their trails", "default": true },
+    { "id": "hungry", "type": "switch", "name": "They take your words", "note": "Off: they only wander and eat your crumbs.", "default": true }
+  ],
+  "looks": [
+    { "name": "Invasion", "set": { "colony": 400 } },
+    { "name": "A few visitors", "set": { "colony": 40, "hungry": false } },
+    { "name": "Giants", "set": { "size": 200, "colony": 80, "kind": "red" } }
+  ]
+}

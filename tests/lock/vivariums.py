@@ -84,6 +84,27 @@ with tempfile.TemporaryDirectory() as home:
     if W.CHECKER.is_file():
         check("the starter passes", run("check", "my-test", "--seconds", "3").returncode, 0)
         check("Ants passes", run("check", "ants", "--seconds", "3").returncode, 0)
+        # Halfway into the dark, a piece of the desktop is as dark as the desktop round it: put
+        # back where it came from, whole, see-through or cleared, it cannot be told apart.
+        told = json.loads((folder / "vivarium.json").read_text())
+        (folder / "vivarium.json").write_text(json.dumps({**told, "start": "quiet", "sees": "picture"}))
+
+        def light(code, speed="90"):
+            (folder / "scene.js").write_text("// many glow mood grass takeover\nfunction frame() { draw.rect(0, 0, 1, 1, '#000000'); " + code + " }")
+            out = Path(home) / "seen.ppm"
+            out.unlink(missing_ok=True)
+            run("check", "my-test", "--seconds", "10", "--speed", speed, "--picture", str(out))
+            return out.read_bytes()[-1600 * 900 * 3:]
+
+        def apart(one, other):
+            return max(abs(p - q) for p, q in zip(one, other))
+        day, dark = light("", "1"), light("")
+        check("the desktop is half dark by then", 0.45 < sum(dark) / sum(day) < 0.55)
+        for name, code in {"a piece of the desktop": "draw.screen(200, 100, 900, 600, 200, 100)", "a see-through piece": "draw.screen(200, 100, 900, 600, 200, 100, 900, 600, 0.5)"}.items():
+            check(f"{name} darkens with it", apart(light(code), dark) <= 3)
+        # Cleared, the words are gone: look at the page where there never were any.
+        cleared, bare = light("draw.wipe(0, 0, w.width, w.height)"), [(y * 1600 + x) * 3 for x, y in ((70, 80), (500, 820), (930, 80), (1500, 700))]
+        check("a cleared place darkens with it", all(apart(cleared[i:i + 3], dark[i:i + 3]) <= 3 for i in bare))
         for name, code in {"hangs": "function frame() { while (true) {} }", "reads files": "function frame() { draw.image('../../x.png', 0, 0, 9, 9) }",
                            "goes online": "function start() { new XMLHttpRequest() } function frame() { draw.clear('#000000') }",
                            "draws nowhere": "function frame() { draw.circle(NaN, 0, 5, '#ffffff') }", "is not JavaScript": "function frame( {"}.items():

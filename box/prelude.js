@@ -8,6 +8,7 @@
   var buf = new Float32Array(65536), n = 0, LIMIT = 4000000
   var a = 1, b = 0, c = 0, d = 1, e = 0, f = 0, size = 1     // where `draw.at` has moved to
   var tones = {}, count = 0, words = {}
+  var dusk = 0      // how dark a quiet start has made the desktop underneath by now
 
   // Every scene number passes here once. One that is not a number would
   // otherwise draw nothing and say nothing.
@@ -64,7 +65,17 @@
     var got = host.screen(wiped)
     if (got[0] < 0) return
     var kx = got[1] / w.width, ky = got[2] / w.height
-    picture(got[0], num(sx, "sx") * kx, num(sy, "sy") * ky, num(sw, "sw") * kx, num(sh, "sh") * ky, x, y, wide === undefined ? sw : wide, high === undefined ? sh : high, alpha, turn, sw > 2 || sh > 2)
+    if (wide === undefined) wide = sw
+    if (high === undefined) high = sh
+    // As dark as the desktop around it: black first, then the picture with less of itself.
+    if (dusk > 0) {
+      num(x, "x"); num(y, "y"); num(wide, "the width"); num(high, "the height")
+      var q = alpha === undefined ? 1 : Math.max(0, Math.min(1, num(alpha, "the see-through part"))), left = q * (1 - dusk)
+      var mx = x + wide / 2, my = y + high / 2, ux = Math.cos(turn || 0) * wide / 2, uy = Math.sin(turn || 0) * wide / 2, vx = -Math.sin(turn || 0) * high / 2, vy = Math.cos(turn || 0) * high / 2
+      if (q > 0) poly([mx - ux - vx, my - uy - vy, mx + ux - vx, my + uy - vy, mx + ux + vx, my + uy + vy, mx - ux + vx, my - uy + vy], 0, "#000000", 1 - (1 - q) / (1 - left))
+      alpha = left
+    }
+    picture(got[0], num(sx, "sx") * kx, num(sy, "sy") * ky, num(sw, "sw") * kx, num(sh, "sh") * ky, x, y, wide, high, alpha, turn, sw > 2 || sh > 2)
   }
 
   var draw = {
@@ -109,7 +120,11 @@
     // A piece of the desktop as it was (needs "sees": "picture"), put somewhere.
     screen: function (sx, sy, sw, sh, x, y, wide, high, alpha, turn) { desktop(false, sx, sy, sw, sh, x, y, wide, high, alpha, turn) },
     // The desktop as it would be with nothing written there: put it over a word and the word is gone.
-    wipe: function (x, y, wide, high, alpha) { desktop(true, x, y, wide, high, x, y, wide, high, alpha, 0) },
+    // Whole pixels, so that no seam shows where two of them meet.
+    wipe: function (x, y, wide, high, alpha) {
+      var l = Math.floor(num(x, "x")), t = Math.floor(num(y, "y")), r = Math.ceil(x + num(wide, "the width")), u = Math.ceil(y + num(high, "the height"))
+      desktop(true, l, t, r - l, u - t, l, t, r - l, u - t, alpha, 0)
+    },
     // A grid of your own pixels: data is a Uint8ClampedArray of red, green, blue, see-through.
     pixels: function (name, across, down, data, x, y, wide, high, smooth) {
       var got = host.pixels(String(name), across, down, data.buffer, data.byteOffset)
@@ -158,6 +173,7 @@
     frame: function (dt, time, takeover, canPlay, playing) {
       w.time = time; w.takeover = takeover; w.canPlay = canPlay; w.playing = playing
       n = 0; a = d = size = 1; b = c = e = f = 0
+      dusk = w.overDesktop ? Math.max(0, Math.min(1, takeover * 2 - 1)) : 0      // the same sum as in Box.qml and check.cpp
       call("frame", [dt])
       return n
     },

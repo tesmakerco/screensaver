@@ -20,6 +20,10 @@ Item {
   }
   property real clock: 0
   property real touchedAt: -100
+  readonly property real takeover: app ? Math.min(1, clock * app.speed / 1200) : 0
+  // The desktop goes dark in the second half. The box darkens the pieces of it that it
+  // draws by the same sum (prelude.js). If the box stops, so does its clock: then the shell's.
+  readonly property real dusk: failed ? (app ? app.veil : 0) : Math.max(0, takeover * 2 - 1)
   property bool waiting: false
 
   readonly property var names: {
@@ -40,7 +44,7 @@ Item {
     if (waiting) return
     var sees = about.sees || "nothing", q = info || {}, kx = width / (q.gw || 1), ky = height / (q.gh || 1)
     function boxes(list) { return (list || []).map(function(b) { return { x: b[0], y: b[1], w: b[2], h: b[3] } }) }
-    var world = { width: width, height: height, settings: app.cfg.set || {}, screen: q.screen || { number: 0, count: 1, main: true }, videos: boxes(q.holes),
+    var world = { width: width, height: height, overDesktop: quiet, settings: app.cfg.set || {}, screen: q.screen || { number: 0, count: 1, main: true }, videos: boxes(q.holes),
       words: sees === "nothing" ? [] : (q.sections || []).slice(0, 6000).map(function(b) { return { x: b[0] * kx, y: b[1] * ky, w: (b[2] - b[0] + 1) * kx, h: (b[3] - b[1] + 1) * ky } }),
       windows: sees === "nothing" ? [] : boxes(q.windows) }
     ready = box.begin(about.folder || "", world, sees === "picture" ? q.shot || "" : "", app.saves ? app.saves + "/" + about.id + "-" + world.screen.number + ".json" : "")
@@ -64,14 +68,14 @@ Item {
     onTriggered: {
       var dt = Math.min(0.05, frameTime) * (scene.app.warp || 1)
       scene.clock += dt
-      box.step(dt, scene.clock, Math.min(1, scene.clock * scene.app.speed / 1200), scene.app.interactive === true, scene.app.interactive === true && scene.clock - scene.touchedAt < 8)
+      box.step(dt, scene.clock, scene.takeover, scene.app.interactive === true, scene.app.interactive === true && scene.clock - scene.touchedAt < 8)
     }
   }
 
   // Full cover from the start, or (a quiet start) in time: whatever it draws, nothing on
   // the desktop can be read by the end, same as with snow and rain.
   Rectangle { id: cover; anchors.fill: parent; color: "black"; opacity: 0; visible: !scene.quiet; Behavior on opacity { NumberAnimation { duration: 2500; easing.type: Easing.InOutQuad } } }
-  Rectangle { anchors.fill: parent; color: "black"; visible: scene.quiet; opacity: scene.app ? scene.app.veil : 0 }
+  Rectangle { anchors.fill: parent; color: "black"; visible: scene.quiet; opacity: scene.dusk }
   Item {
     id: arrive
     anchors.fill: parent

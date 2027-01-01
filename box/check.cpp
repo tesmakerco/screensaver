@@ -62,7 +62,10 @@ int main(int argc, char **argv) {
     const QImage shot = under.isEmpty() ? QImage() : QImage(under);
     im.fill(Qt::black);
     QPainter p(&im);
-    if (!shot.isNull() && w["overDesktop"].toBool()) p.drawImage(im.rect(), shot);
+    if (!shot.isNull() && w["overDesktop"].toBool()) {
+      p.drawImage(im.rect(), shot);
+      p.fillRect(im.rect(), QColor::fromRgbF(0, 0, 0, qBound(0.0, total * speed / 600 - 1, 1.0)));      // the dark of the second half, as in Box.qml
+    }
     box.paint(p); p.end();
     if (!im.save(a.value("out"))) out["picture"] = "could not be written";
   }

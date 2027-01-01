@@ -131,7 +131,7 @@ things cover earlier ones.
 | `draw.shape([x, y, x, y, ...], color, alpha)` | Filled, at most 400 corners. |
 | `draw.text(text, x, y, high, color, alpha, align)` | `y` is the middle. `align` is `"left"`, `"middle"` or `"right"`. |
 | `draw.image("moth.png", x, y, wide, high, alpha, turn)` | A png or jpg next to scene.js. |
-| `draw.screen(sx, sy, sw, sh, x, y, wide, high, alpha, turn)` | A piece of the desktop, put somewhere else. Needs `picture`. |
+| `draw.screen(sx, sy, sw, sh, x, y, wide, high, alpha, turn)` | A piece of the desktop, put somewhere else. With `quiet` it darkens along with the desktop. Needs `picture`. |
 | `draw.wipe(x, y, wide, high, alpha)` | That place with its writing gone: lay it over a word to make the word disappear. Needs `picture`. |
 | `draw.pixels(name, across, down, data, x, y, wide, high, smooth)` | Your own grid of pixels: a `Uint8ClampedArray`, four numbers each. Good for smoke, sand, water. |
 | `draw.at(x, y, turn, size, function () { ... })` | Draws what is inside moved, turned and resized. |
