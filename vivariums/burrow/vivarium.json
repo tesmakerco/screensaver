@@ -1,0 +1,138 @@
+{
+  "format": 1,
+  "name": "Worms",
+  "by": "built in",
+  "version": 1,
+  "file": "Burrow.qml",
+  "icon": "",
+  "months": [],
+  "about": "Worms tunnel through your desktop. Only what they dig or blow up changes. Take one over and fight the rest.",
+  "start": "quiet",
+  "sees": "picture",
+  "uses": [
+    "takeover",
+    "play"
+  ],
+  "goal": "Beat the other worms. You have the red scarf.",
+  "controls": [
+    ["A D", "walk, or swing on the rope"],
+    ["W", "jump, dig up, pull the rope in"],
+    ["S", "dig to the pointer, let the rope out"],
+    ["Space", "jump, or let go of the rope"],
+    ["E", "dig to the pointer"],
+    ["Left button", "shoot"],
+    ["Right button", "hold for the rope"],
+    ["Wheel or Q", "change guns"],
+    ["R", "load"]
+  ],
+  "tips": [
+    "Chaingun: a stream of small bullets.",
+    "M79: one round that blows up what it hits, and throws you too.",
+    "Dirt gun: puts earth back, for bridges and cover.",
+    "No mouse? Arrows walk and aim, X shoots, C is the rope.",
+    "Beaten, you dig yourself out again after a moment."
+  ],
+  "settings": [
+    {
+      "id": "worms",
+      "type": "choice",
+      "name": "How many worms",
+      "default": "fit",
+      "options": [
+        {
+          "value": "few",
+          "label": "Two"
+        },
+        {
+          "value": "fit",
+          "label": "Fits the screen"
+        },
+        {
+          "value": "swarm",
+          "label": "A swarm"
+        }
+      ]
+    },
+    {
+      "id": "fights",
+      "type": "switch",
+      "name": "Worms fight each other",
+      "note": "They still fight you when you play.",
+      "default": true
+    },
+    {
+      "id": "guns",
+      "type": "many",
+      "name": "Guns",
+      "note": "For you and for them. The dirt gun is what fills old tunnels in.",
+      "default": [
+        "chain",
+        "m79",
+        "dirt"
+      ],
+      "least": 1,
+      "options": [
+        {
+          "value": "chain",
+          "label": "Chaingun"
+        },
+        {
+          "value": "m79",
+          "label": "M79"
+        },
+        {
+          "value": "dirt",
+          "label": "Dirt gun"
+        }
+      ]
+    },
+    {
+      "id": "blood",
+      "type": "choice",
+      "name": "Blood",
+      "default": "subtle",
+      "options": [
+        {
+          "value": "none",
+          "label": "None"
+        },
+        {
+          "value": "subtle",
+          "label": "Subtle"
+        },
+        {
+          "value": "plenty",
+          "label": "Plenty"
+        }
+      ]
+    },
+    {
+      "id": "eyes",
+      "type": "switch",
+      "name": "Eyes left behind",
+      "note": "They blink, look around and hop to each other.",
+      "default": true
+    }
+  ],
+  "looks": [
+    {
+      "name": "Just digging",
+      "set": {
+        "fights": false,
+        "guns": [
+          "dirt"
+        ],
+        "blood": "none",
+        "eyes": false
+      }
+    },
+    {
+      "name": "War",
+      "set": {
+        "worms": "swarm",
+        "blood": "plenty"
+      }
+    }
+  ],
+  "pace": "How soon the worms get going"
+}

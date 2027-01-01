@@ -128,10 +128,13 @@ impl World {
         let open = self.terr.open(); let need = smooth(0.24, 0.31, open);
         let mut at = None;
         if desk && self.rng.f() < mix(0.8, 0.45, e) {
+            let g = if calm || self.rng.f() < 0.5 { Gun::Dirt } else { Gun::M79 };
+            let g = if self.has(g) { g } else if calm { return } else if g == Gun::Dirt { Gun::M79 } else { Gun::Dirt };
+            if !self.has(g) { return }
             at = self.prey(x, y, 110.0, 430.0);
-            wish.gun = Some(if calm || self.rng.f() < 0.5 { Gun::Dirt } else { Gun::M79 });
+            wish.gun = Some(g);
             if at.is_some() { a.fire = self.rng.r(4.0, 11.0) * mix(1.0, 0.25, e) }
-        } else if need > 0.02 {
+        } else if need > 0.02 && self.has(Gun::Dirt) {
             // somewhere roomy, against whatever is behind it
             wish.gun = Some(Gun::Dirt);
             let mut best = 0.25;
@@ -147,7 +150,7 @@ impl World {
             // a few in a row, then a rest; hardly any rest when half the world is gone
             if at.is_some() { a.fire = if self.rng.f() < 0.65 * e { self.rng.r(0.45, 0.7) } else { mix(9.0, 1.0, need) * mix(5.0, 1.0, e) * self.rng.r(0.7, 1.3) } }
         } else {
-            if calm { return }
+            if calm || !self.has(Gun::M79) { return }
             wish.gun = Some(Gun::M79);
             let k = self.rng.r(-1.0, 1.0) * 1.3; let s = self.rng.sign();
             if let Some(d) = self.terr.ray(x, y, s * k.cos(), k.sin(), 420.0) { if d > 95.0 { at = Some((x + s * k.cos() * d, y + k.sin() * d)); a.fire = self.rng.r(5.0, 12.0) } }
@@ -312,6 +315,8 @@ impl World {
             // before the earth is in, with nobody playing, only the one it began with
             let pick: &[Gun] = if !self.joined && !self.shot.is_empty() { &[Gun::M79] }
                 else if d < 60.0 * K { &[Gun::Chain] } else { &[Gun::Chain, Gun::M79] };
+            let on: Vec<Gun> = pick.iter().copied().filter(|g| self.has(*g)).collect();
+            let pick = if on.is_empty() { vec![self.arm(Gun::M79)] } else { on };
             let k = self.rng.n(pick.len());
             a.gun = (0..pick.len()).map(|n| pick[(k + n) % pick.len()]).find(|g| self.worms[i].load[*g as usize] <= 0.0).unwrap_or(pick[k]);
         }
@@ -351,7 +356,7 @@ impl World {
         }
         if self.brawl() { self.calm = self.calm.max(4.0); return }
         self.calm -= dt;
-        if self.calm > 0.0 || self.t_scene < 124.0 || (self.video && !self.joined) { return }
+        if self.calm > 0.0 || !self.tune.fights || self.t_scene < 124.0 || (self.video && !self.joined) { return }
         self.calm = 2.0;
         let mut best = (900.0, 0, 0);
         for i in 0..self.worms.len() { for j in 0..self.worms.len() {

@@ -65,6 +65,8 @@ Item {
   onWidthChanged: if (waiting) begin()
   onHeightChanged: if (waiting) begin()
 
+  // What is set on this vivarium's own page in the applet (vivariums/*/vivarium.json).
+  function opt(key, usual) { return app && app.opt ? app.opt(key, usual) : usual }
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v) }
 
   function begin() {
@@ -128,7 +130,11 @@ Item {
 
     // rain: longer, thicker streaks and more of them at higher speed
     var big = 1.3 * Math.pow(speed, 0.3)
-    var count = Math.round(clamp(W * H / 9000 * Math.pow(speed, 0.3), 100, 700))
+    var count = Math.round(clamp(W * H / 9000 * Math.pow(speed, 0.3), 100, 700) * clamp(opt("rain", 100) / 100, 0.3, 2))
+    S.top = clamp(opt("level", 56) / 100, 0.15, 0.9)
+    S.kinds = opt("fish", species.map(function(k) { return k.name }))
+    S.crowd = { few: 0.5, lots: 1.8 }[opt("howMany", "some")] ?? 1
+    S.weedy = { none: 0, thick: 2.2 }[opt("kelp", "some")] ?? 1
     // above speed 4 it also falls visibly faster and soaks sooner
     var rush = speed > 4 ? Math.sqrt(speed / 4) : 1
     for (i = 0; i < count; i++) {
@@ -142,7 +148,7 @@ Item {
     // little, set so the tank is half the screen in about 20 minutes at speed 1
     // (a bit faster than that once it pours, to make up for the slow start).
     S.count = count
-    S.needRise = 0.58 * H * speed / 1200
+    S.needRise = 1.036 * S.top * H * speed / 1200
     // Harder rain stirs up no more food: fish grow and breed as they would at speed 4.
     S.food = clamp(W * H / 9000 * Math.pow(4, 0.3), 100, 700) / (count * rush)
     S.rise = S.needRise / (count * 0.4)
@@ -156,7 +162,7 @@ Item {
     for (i = 0; i < 90; i++) S.spray.push({ on: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, item: sprayComp.createObject(rainLayer) })
     for (i = 0; i < 60; i++) S.bub.push({ on: false, x: 0, y: 0, v: 0, ph: 0, item: bubComp.createObject(bubLayer) })
     // some kelp on the floor from the start; it shows as the water covers it
-    for (i = 0; i < Math.round(W / 300); i++)
+    for (i = 0; i < Math.round(W / 300 * S.weedy); i++)
       S.kelp.push({ x: Math.random() * W, y: 0, floor: true, h: 60 + Math.random() * 120, ph: Math.random() * 6.28, born: -100 })
     s = S
     ready = true
@@ -358,7 +364,7 @@ Item {
       var tufts = clamp(Math.round(w / 14), 1, 4)
       for (k = 0; k < tufts && S.algae.length < 90; k++)
         S.algae.push({ x: L.xa + 8 + Math.random() * Math.max(1, L.xb - L.xa - 16), y: L.y, amt: 1, born: clock })
-      if (w >= 14 && S.kelp.length < 70 && Math.random() < 0.55)
+      if (w >= 14 && S.kelp.length < 70 * S.weedy && Math.random() < 0.55 * S.weedy)
         S.kelp.push({ x: L.xa + 10 + Math.random() * Math.max(1, L.xb - L.xa - 20), y: L.y + 2, floor: false,
           h: 35 + Math.random() * 70, ph: Math.random() * 6.28, born: clock })
       return
@@ -373,7 +379,7 @@ Item {
       if (Math.random() < 0.5) plankton((x0 + x1) / 2, (y0 + y1) / 2)
     }
     // the floor below it is fed
-    if (w >= 8 && S.kelp.length < 70 && Math.random() < 0.3)
+    if (w >= 8 && S.kelp.length < 70 * S.weedy && Math.random() < 0.3 * S.weedy)
       S.kelp.push({ x: x0 + Math.random() * (x1 - x0), y: 0, floor: true, h: 50 + Math.random() * 130, ph: Math.random() * 6.28, born: clock })
   }
 
@@ -1016,7 +1022,7 @@ Item {
       S.rise = per * clamp(1 + (S.want - S.L) / 25, 0.2, 5)
     }
 
-    var drops = S.drops, map = S.map, bSt = S.bSt, full = S.L >= 0.56 * H
+    var drops = S.drops, map = S.map, bSt = S.bSt, full = S.L >= S.top * H
     // (once the veil is closing drops land anywhere in the box, or they would go on
     // tracing the letters of what it hides)
     var ink = app.veil < 0.5 ? S.ink : null
@@ -1223,13 +1229,14 @@ Item {
       for (i = 0; i < S.nb; i++)
         if (!S.bFlood[i] && (S.bY0[i] + S.bY1[i] + 1) * 0.5 * cellY > waterY + 6) flood(i)
       // newcomers swim in while a kind is short; a bigger tank holds more
-      S.room = clamp(W * S.L / 700000, 1, 2.5)
+      S.room = clamp(W * S.L / 700000, 1, 2.5) * S.crowd
       if (clock >= S.arriveAt && S.L > 45) {
         S.arriveAt = clock + 2.5 + Math.random() * 2
         var first = Math.floor(Math.random() * species.length)
         for (var kk = 0; kk < species.length; kk++) {
           var k = (first + kk) % species.length, spec = species[k]
-          if (census(k) >= Math.round(spec.min * S.room) || (k === 4 && S.L < 240) || (k === 1 && S.L < 90)) continue
+          if (S.kinds.indexOf(spec.name) < 0) continue
+          if (census(k) >= Math.max(1, Math.round(spec.min * S.room)) || (k === 4 && S.L < 240) || (k === 1 && S.L < 90)) continue
           var side = Math.random() < 0.5, ax = side ? 10 : W - 10
           var ay = k === 5 ? floorY(ax) - 8 : waterY + 20 + Math.random() * Math.max(1, S.L - 60)
           // minnows come as a little school

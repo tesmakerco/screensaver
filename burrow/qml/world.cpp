@@ -237,6 +237,7 @@ QImage BurrowDirt::takeShot() {
   return im.isNull() ? m_plain : im;
 }
 
+void BurrowDirt::tune(int what, qreal value) { bw_tune(m_world, quint8(what), float(value)); }
 void BurrowDirt::pointer(qreal x, qreal y) { bw_pointer(m_world, x, y); }
 void BurrowDirt::pointerGone() { bw_pointer_gone(m_world); }
 void BurrowDirt::button(int b, bool down, qreal x, qreal y) { bw_button(m_world, quint8(b), down, x, y); }

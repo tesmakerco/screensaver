@@ -56,6 +56,7 @@ Item {
         Gun {
           required property var modelData
           required property int index
+          visible: panel.world === null || panel.world.gunsOn.indexOf(index) >= 0
           shape: index
           name: modelData.name
           tint: modelData.tint

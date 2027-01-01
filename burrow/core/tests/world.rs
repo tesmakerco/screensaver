@@ -392,3 +392,21 @@ fn block(seed: u32) -> World {
     let mut half = 0; for k in 0..30 * 200 { w.step(&frame(10.0, 1.0 / 30.0, false, false)); if k == 30 * 40 { half = w.terr.px[i] } }
     assert!(half > first && half < 200, "{first} {half}"); assert_eq!(w.terr.px[i], 255);
 }
+
+#[test] fn the_settings_hold() {
+    let mut w = world(400, 300, &[], 3);
+    w.tune(0, 2.0); assert_eq!(w.worms.len(), 2);
+    w.tune(0, 99.0); assert_eq!(w.worms.len(), 16);
+    w.tune(0, f32::NAN); w.tune(0, 0.0); assert_eq!(w.worms.len(), 16);
+    // no gun at all is refused, and one that is off cannot be picked
+    w.tune(3, 0.0); assert!(w.has(Gun::Chain) && w.has(Gun::M79) && w.has(Gun::Dirt));
+    w.tune(3, (1 << Gun::Dirt as u8) as f32);
+    w.pick(Gun::M79); assert!(w.players[0].gun == Gun::Dirt);
+    // no blood, no eyes
+    w.tune(1, 0.0); w.tune(2, 0.0);
+    w.burst(400.0, 300.0, 0.0, 0.0, 9.0, [90.0, 70.0, 60.0]);
+    assert!(!w.bits.iter().any(|b| matches!(b.kind, bits::Kind::Meat | bits::Kind::Eye)));
+    w.tune(1, 1.0); w.tune(2, 1.0); w.joined = true;
+    w.burst(400.0, 300.0, 0.0, 0.0, 9.0, [90.0, 70.0, 60.0]);
+    assert!(w.bits.iter().any(|b| matches!(b.kind, bits::Kind::Meat)));
+}

@@ -2,9 +2,9 @@
 """scenesaver: the snow / fish-tank / burrow idle scene.
 
   scenesaver start [auto|SCENE] [--idle]       start on every screen (play mode
-                                               unless --idle); SCENE is an id from
-                                               SCENES below (snow, wet, burrow)
-                                               or wallpaper
+                                               unless --idle); SCENE is the id of a
+                                               vivarium (snow, wet, burrow, ants, one
+                                               of your own), shuffle, or wallpaper
   scenesaver stop                              end it
   scenesaver idle-start                        what the idle service calls: exit 0
                                                if the scene took the idle or nothing
@@ -27,6 +27,16 @@
   scenesaver timeouts                          idle, lock and screen-off times in
                                                seconds, for battery and mains (JSON)
   scenesaver status | get | set KEY VALUE      state and settings (JSON)
+  scenesaver tune ID [KEY [VALUE]]             one vivarium's own settings: set one,
+                                               put one back, or put all of them back
+  scenesaver look ID [NAME]                    give it one of its looks; no name puts
+                                               everything back
+  scenesaver new NAME                          a folder to make your own vivarium in
+  scenesaver check FOLDER|ID [--seconds N] [--speed N] [--play] [--picture FILE] [--look NAME] [--set KEY=VALUE]
+                                               read and run a vivarium without a screen,
+                                               and say what is wrong with it
+
+How to make a vivarium: vivariums/README.md.
 
 Settings live in ~/.config/scenesaver/config.json. Screen captures and the
 scene description live in $XDG_RUNTIME_DIR/scenesaver and are removed on exit.
@@ -35,6 +45,7 @@ scene description live in $XDG_RUNTIME_DIR/scenesaver and are removed on exit.
 import datetime
 import json
 import os
+import random
 import shutil
 import signal
 import subprocess
@@ -50,16 +61,25 @@ CONFIG = Path.home() / ".config/scenesaver/config.json"
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "scenesaver"
 PID = RUNTIME / "pid"
 BURROW = HERE / "burrow/import"    # the built QML module Burrow.qml needs
+BOX = HERE / "box/import"          # and the one vivariums people made run in
+SAVES = Path.home() / ".local/share/scenesaver/saved"    # what vivariums keep for next time
 SUPPLIES = Path("/sys/class/power_supply")
 
-# Every scene there is. The shell and the bar applet read this list (scene.json,
-# `status`); months are when "auto" picks a scene, none for never.
-SCENES = [
-    {"id": "snow", "label": "Snow", "file": "Snow.qml", "icon": "\uf2dc", "months": [12, 1, 2]},
-    {"id": "wet", "label": "Rain", "file": "Wet.qml", "icon": "\uf043",
-     "months": [3, 4, 5, 6, 7, 8, 9, 10, 11]},
-    {"id": "burrow", "label": "Burrow", "file": "Burrow.qml", "icon": "\uf1e2", "months": []},
-]
+# Every vivarium there is: the built-in ones, then the ones people and agents made.
+# Each says what it is in its own vivarium.json (see vivariums.py). The shell and the
+# bar applet read this list (scene.json, `status`); months are when "auto" picks one.
+# Whatever is wrong with any of them, there is always Snow: the lock depends on this file.
+try:
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(HERE / "bin"))
+    import vivariums
+    SCENES, BROKEN = vivariums.everything()
+except Exception as e:
+    traceback.print_exc()
+    vivariums, SCENES, BROKEN = None, [], [{"id": "vivariums", "problem": str(e)}]
+if not any(s["id"] == "snow" for s in SCENES):
+    SCENES.insert(0, {"id": "snow", "label": "Snow", "file": "Snow.qml", "icon": "\uf2dc",
+                      "months": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], "settings": [], "looks": [], "sees": "picture"})
 SCENE_IDS = [s["id"] for s in SCENES]
 
 # What the idle can bring up besides a scene.
@@ -68,7 +88,7 @@ OTHERS = [
     {"id": "stock", "label": "Old text screensaver", "icon": "\uf120"},
     {"id": "none", "label": "Nothing", "icon": "\uf05e"},
 ]
-SHOWS = ["auto", *SCENE_IDS, *(o["id"] for o in OTHERS)]
+SHOWS = ["auto", "shuffle", *SCENE_IDS, *(o["id"] for o in OTHERS)]
 
 # Times are minutes since the last input, 0 for never, except Lit (seconds the
 # lock screen stays on) and batterySleep (minutes after locking).
@@ -133,6 +153,9 @@ def load_config():
         saved.setdefault("lockWaits", saved.get("lockMinutes", 60) == 0)
     if "pluggedStart" not in saved and "startMinutes" in saved:
         saved["pluggedStart"] = saved["startMinutes"]
+    # What was picked on each vivarium's own page: {"snow": {"set": {...}, "speed": 2}}.
+    # Kept for one that is not there now as well: it may come back.
+    cfg["vivariums"] = vivariums.clean(saved.get("vivariums", saved.get("wallpapers"))) if vivariums else saved.get("vivariums", saved.get("wallpapers", {}))
     for key in DEFAULTS:
         if key in saved:
             try:
@@ -206,8 +229,24 @@ def plugged_in():
 def pick_scene(name):
     if name in SCENE_IDS or name == "wallpaper":
         return name
+    if name == "shuffle":
+        return random.choice(SCENE_IDS)
     month = datetime.date.today().month
-    return next(s["id"] for s in SCENES if month in s["months"])
+    return next((s["id"] for s in SCENES if month in s["months"]), "snow")
+
+
+def find(scene):
+    return next((s for s in SCENES if s["id"] == scene), None)
+
+
+def config_for(scene, cfg):
+    """The settings as this vivarium runs: its own pace and play time where it has them,
+    and under "set" everything from its own page."""
+    w, own = find(scene), cfg["vivariums"].get(scene, {})
+    out = {k: v for k, v in cfg.items() if k != "vivariums"}
+    out.update({k: own[k] for k in ("speed", "interactiveMinutes") if k in own})
+    out["set"] = vivariums.settle(w, own) if w and vivariums else {}
+    return out
 
 
 def hypr(*args):
@@ -628,7 +667,8 @@ def prepare(scene, play, cfg, holes=None):
     RUNTIME.mkdir(mode=0o700, parents=True)
     monitors = [m for m in hypr("monitors") if not m.get("disabled")]
     clients = hypr("clients")
-    screens = {}
+    screens, w = {}, find(scene)
+    looks_at = w["sees"] if w else "nothing"
     for m in monitors:
         name, scale = m["name"], m["scale"]
         mw, mh = m["width"], m["height"]
@@ -638,8 +678,9 @@ def prepare(scene, play, cfg, holes=None):
         visible = {m["activeWorkspace"]["id"]}
         if m.get("specialWorkspace", {}).get("id"):
             visible.add(m["specialWorkspace"]["id"])
-        if scene == "wallpaper":        # it covers everything, so there is nothing to look at
-            screens[name] = {"w": lw, "h": lh, "holes": []}
+        which = {"number": len(screens), "count": len(monitors), "main": bool(m.get("focused", not screens))}
+        if looks_at == "nothing":       # it has no use for the desktop, so nobody looks
+            screens[name] = {"w": lw, "h": lh, "holes": holes.get(name, []), "screen": which}
             continue
         windows = []
         for c in clients:
@@ -682,6 +723,8 @@ def prepare(scene, play, cfg, holes=None):
         shot = ""
         full = RUNTIME / f"{name}.ppm"
         try:
+            if looks_at != "picture":
+                raise OSError
             subprocess.run(["grim", "-o", name, "-t", "ppm", str(full)],
                            check=True, timeout=10, capture_output=True)
             shot = str(full)
@@ -689,9 +732,9 @@ def prepare(scene, play, cfg, holes=None):
             pass
         screens[name] = {"w": lw, "h": lh, "gw": gw, "gh": gh, "ledges": ledges,
                          "platforms": platforms, "sections": sections, "backdrop": backdrop, "fog": foggy,
-                         "windows": windows, "shot": shot, "holes": holes.get(name, []),
+                         "windows": windows, "screen": which, "shot": shot, "holes": holes.get(name, []),
                          "top": m.get("reserved", [0, 0, 0, 0])[1]}
-    info = {"scene": scene, "scenes": [*SCENES, OTHERS[0]], "wallpaper": wallpaper() if scene == "wallpaper" else "", "play": play, "config": cfg, "screens": screens,
+    info = {"scene": scene, "scenes": [*SCENES, OTHERS[0]], "wallpaper": wallpaper() if scene == "wallpaper" else "", "play": play, "config": config_for(scene, cfg), "screens": screens,
             "video": bool(holes)}
     (RUNTIME / "scene.json").write_text(json.dumps(info))
 
@@ -737,9 +780,9 @@ def start(scene_arg, play, video=False):
     os.setsid()
     # Quickshell's own crash handler starts the scene again under a process that
     # may never end, and then no idle lock would run. A crash has to end it.
-    env = dict(os.environ, SCENESAVER_DIR=str(RUNTIME), QS_DISABLE_CRASH_HANDLER="1")
+    env = dict(os.environ, SCENESAVER_DIR=str(RUNTIME), SCENESAVER_SAVES=str(SAVES), QS_DISABLE_CRASH_HANDLER="1")
     for name in ("QML_IMPORT_PATH", "QML2_IMPORT_PATH"):
-        env[name] = os.pathsep.join(filter(None, [str(BURROW), env.get(name)]))
+        env[name] = os.pathsep.join(filter(None, [str(BURROW), str(BOX), env.get(name)]))
     state = {"proc": None, "stop": False}
 
     def launch():
@@ -980,6 +1023,84 @@ def spawn_guard():
                      start_new_session=True)
 
 
+def described(w, cfg):
+    """A vivarium for the applet: what it says, with the values that hold now."""
+    own = cfg["vivariums"].get(w["id"], {})
+    values = vivariums.settle(w, own) if vivariums else {}
+    return {**w, "values": values, "look": vivariums.look_now(w, values) if vivariums else "",
+            "own": {k: own[k] for k in ("speed", "interactiveMinutes") if k in own}}
+
+
+def on_vivariums(cmd, args):
+    def no(why):
+        print(why, file=sys.stderr)
+        return 2
+    if cmd == "new":
+        folder, problem = vivariums.make_new(" ".join(args))
+        if problem:
+            return no(problem)
+        print(folder)
+        return 0
+    if cmd == "check":
+        want, i = {"sets": []}, 1
+        names = {"--seconds": "seconds", "--speed": "speed", "--picture": "picture", "--look": "look"}
+        while i < len(args):
+            if args[i] == "--play":
+                want["play"] = True
+            elif args[i] in names and i + 1 < len(args):
+                want[names[args[i]]] = float(args[i + 1]) if args[i] in ("--seconds", "--speed") else args[i + 1]
+                i += 1
+            elif args[i] == "--set" and i + 1 < len(args):
+                want["sets"].append(args[i + 1])
+                i += 1
+            else:
+                return no(f"check does not know {args[i]}")
+            i += 1
+        if not args:
+            return no("check FOLDER or NAME")
+        lines, well = vivariums.check(args[0], **want)
+        print("\n".join(lines))
+        return 0 if well else 1
+
+    # tune ID KEY VALUE | tune ID KEY (back to its own) | tune ID (everything back) | look ID NAME
+    w = find(args[0]) if args else None
+    if not w:
+        return no(f"there is no vivarium {args[0] if args else ''}")
+    cfg = load_config()
+    own = cfg["vivariums"].setdefault(w["id"], {"set": {}})
+    values = vivariums.settle(w, own)
+    by_id = {s["id"]: s for s in w["settings"]}
+    if cmd == "look":
+        name = " ".join(args[1:])
+        look = next((k for k in w["looks"] if k["name"] == name), None)
+        if name and not look:
+            return no(f"{w['label']} has no look {name}")
+        values = {**{k: s["default"] for k, s in by_id.items()}, **(look["set"] if look else {})}
+    elif len(args) == 1:
+        own = cfg["vivariums"][w["id"]] = {"set": {}}
+        values = vivariums.settle(w, own)
+    elif args[1] in ("speed", "interactiveMinutes") and args[1] not in by_id:
+        own.pop(args[1], None)
+        if len(args) > 2:
+            try:
+                own[args[1]] = checked(args[1], args[2])
+            except ValueError as problem:
+                return no(problem)
+    elif args[1] in by_id:
+        s = by_id[args[1]]
+        v = vivariums.fit(s, vivariums.read_value(s, " ".join(args[2:]))) if len(args) > 2 else s["default"]
+        if v is None:
+            return no(f"{s['name']} cannot be {' '.join(args[2:])}")
+        values[s["id"]] = v
+    else:
+        return no(f"{w['label']} has no setting {args[1]}")
+    own["set"] = vivariums.keep(w, values)
+    if own == {"set": {}}:
+        del cfg["vivariums"][w["id"]]
+    save_config(cfg)
+    return main([sys.argv[0], "status"])
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else "status"
     if cmd == "start":
@@ -1020,10 +1141,14 @@ def main(argv):
         return guard()
     if cmd == "guard":
         return guard()
+    if cmd in ("tune", "look", "new", "check") and vivariums:
+        return on_vivariums(cmd, argv[2:])
     if cmd == "status":
         cfg = load_config()
         print(json.dumps({"running": bool(running_pid()), "pluggedIn": plugged_in(),
-                          "sceneNow": pick_scene(show_now(cfg)), "scenes": SCENES, "others": OTHERS,
+                          "sceneNow": "shuffle" if show_now(cfg) == "shuffle" else pick_scene(show_now(cfg)),
+                          "scenes": [described(s, cfg) for s in SCENES], "others": OTHERS, "broken": BROKEN,
+                          "folder": str(vivariums.MINE) if vivariums else "", "guide": str(HERE / "vivariums/README.md"),
                           "config": cfg}))
         return 0
     if cmd == "get":

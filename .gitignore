@@ -6,3 +6,6 @@ __pycache__/
 burrow/build/
 burrow/core/target/
 burrow/import/
+box/build/
+box/import/
+box/bin/

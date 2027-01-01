@@ -33,6 +33,11 @@ def times(config):
     return json.loads(ask(config, "timeouts").stdout)
 
 
+# what was picked when they were still called wallpapers
+old = json.loads(ask({"wallpapers": {"snow": {"set": {"wind": "stormy"}, "speed": 2}}}, "get").stdout)
+check("picks from before the new name", [old["vivariums"].get("snow"), "wallpapers" in old], [{"set": {"wind": "stormy"}, "speed": 2}, False])
+
+
 def got(config, *keys):
     cfg = json.loads(ask(config, "get").stdout)
     return [cfg[k] for k in keys]

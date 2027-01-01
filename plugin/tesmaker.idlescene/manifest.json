@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "tesmaker.idlescene",
-  "name": "Idle Scene",
+  "name": "Desktoporama",
   "version": "1.0.0",
   "author": "TES Maker",
   "description": "Screensaver, lock, screen-off and sleep times, plugged in and on battery.",
@@ -12,8 +12,8 @@
     "barWidget": "Panel.qml"
   },
   "barWidget": {
-    "displayName": "Idle Scene",
-    "description": "Idle scene controls",
+    "displayName": "Desktoporama",
+    "description": "Vivariums for when you are away",
     "category": "System",
     "allowMultiple": false,
     "defaultSection": "right"

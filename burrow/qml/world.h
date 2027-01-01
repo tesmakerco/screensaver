@@ -26,6 +26,8 @@ public:
   BurrowDirt() { setFlag(ItemHasContents); }
   ~BurrowDirt() override;
   Q_INVOKABLE bool begin(const QVariantMap &info, qreal w, qreal h, qreal speed);
+  // What the applet sets, straight after begin(): lib.rs, Tune
+  Q_INVOKABLE void tune(int what, qreal value);
   Q_INVOKABLE bool hasShaders(const QUrl &dir) const;   // all four compiled files are there
   Q_INVOKABLE void step(qreal dt, qreal elapsed, qreal veil, bool interactive, bool play, bool video);
   Q_INVOKABLE void pointer(qreal x, qreal y);

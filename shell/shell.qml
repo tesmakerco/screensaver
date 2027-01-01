@@ -11,6 +11,7 @@ ShellRoot {
   // Test mode: click-through, no keyboard grab, never locks.
   readonly property bool test: Quickshell.env("SCENESAVER_TEST") === "1"
   readonly property string only: Quickshell.env("SCENESAVER_ONLY") || ""
+  readonly property string saves: test ? "" : Quickshell.env("SCENESAVER_SAVES") || ""
   // Time multiplier, for looking at a later stage without waiting.
   readonly property real warp: Number(Quickshell.env("SCENESAVER_WARP")) || 1
   readonly property var info: JSON.parse(sceneFile.text() || "{}")
@@ -21,6 +22,14 @@ ShellRoot {
     var list = info.scenes || []
     for (var i = 0; i < list.length; i++) if (list[i].id === scene) return list[i].file
     return scene === "wet" ? "Wet.qml" : "Snow.qml"
+  }
+  // What is set on the vivarium's own page.
+  function opt(key, usual) { var v = (cfg.set || {})[key]; return v === undefined ? usual : v }
+  // what the vivarium says about itself
+  readonly property var about: {
+    var list = info.scenes || []
+    for (var i = 0; i < list.length; i++) if (list[i].id === scene) return list[i]
+    return ({})
   }
   readonly property bool play: info.play === true
   // a video plays in a window the scene leaves clear: Burrow's worms hold their fire
@@ -37,7 +46,7 @@ ShellRoot {
   // desktop can be read. Every scene has to honour it, except Burrow: its worms
   // clear the desktop in their own time, and it only uses this if its core fails.
   readonly property real veil: Math.max(0, Math.min(1, (elapsed * speed - 600) / 600))
-  readonly property bool interactive: scene !== "wallpaper" && (play || elapsed >= (Number(cfg.interactiveMinutes) || 0) * 60)
+  readonly property bool interactive: scene !== "wallpaper" && (about.uses === undefined || about.uses.indexOf("play") >= 0) && (play || elapsed >= (Number(cfg.interactiveMinutes) || 0) * 60)
   property bool lockDue: false
   property bool leaving: false
   property bool blackout: false

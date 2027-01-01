@@ -34,6 +34,10 @@ Item {
   onHeightChanged: if (waiting) begin()
   onFailedChanged: if (failed) console.warn("burrow: the world stopped, snow takes over instead")
 
+  // What is set on this vivarium's own page in the applet (vivariums/*/vivarium.json).
+  function opt(key, usual) { return app && app.opt ? app.opt(key, usual) : usual }
+  readonly property var gunsOn: [0, 1, 2].filter(function(k) { return opt("guns", ["chain", "m79", "dirt"]).indexOf(["chain", "m79", "dirt"][k]) >= 0 })
+
   function begin() {
     if (ready || broken) return
     waiting = !(width >= 16 && height >= 16)
@@ -41,6 +45,13 @@ Item {
     stage.width = width
     stage.height = height
     if (!ground.hasShaders(Qt.resolvedUrl("shaders/")) || !ground.begin(info || {}, width, height, app.speed)) { broken = true; return }
+    if (ground.tune) {
+      ground.tune(0, { few: 2, swarm: 12 }[opt("worms", "fit")] ?? 0)
+      ground.tune(1, { none: 0, plenty: 2 }[opt("blood", "subtle")] ?? 1)
+      ground.tune(2, opt("eyes", true) ? 1 : 0)
+      ground.tune(3, gunsOn.reduce(function(m, k) { return m + Math.pow(2, k) }, 0))
+      ground.tune(4, opt("fights", true) ? 1 : 0)
+    }
     clock = app.elapsed
     ready = true
   }

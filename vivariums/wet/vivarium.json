@@ -1,0 +1,172 @@
+{
+  "format": 1,
+  "name": "Rain",
+  "by": "built in",
+  "version": 1,
+  "file": "Wet.qml",
+  "icon": "",
+  "months": [
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11
+  ],
+  "about": "Rain washes the ink off your screen and fills a fish tank. Eat smaller fish, grow, and leave a pearl.",
+  "start": "quiet",
+  "sees": "picture",
+  "uses": [
+    "takeover",
+    "play"
+  ],
+  "goal": "Fill the reef with your pearls.",
+  "controls": [
+    ["Mouse", "teal fish. Point to swim, click for a burst"],
+    ["W A S D", "pink fish. Space for a burst"],
+    ["Arrows", "green fish. Enter for a burst"]
+  ],
+  "tips": [
+    "Eat smaller fish until the mark over you turns gold.",
+    "Then swim to the glowing shell in your colour to leave a pearl. You start small again.",
+    "Dots over fish: your colour is food, red can eat you, amber is poison.",
+    "The young that follow you are spare lives.",
+    "Pike hide in the weed and lunge."
+  ],
+  "settings": [
+    {
+      "id": "rain",
+      "type": "slider",
+      "name": "Rain",
+      "note": "How hard it pours. The tank fills just as fast either way.",
+      "default": 100,
+      "min": 40,
+      "max": 200,
+      "step": 10,
+      "unit": "%"
+    },
+    {
+      "id": "level",
+      "type": "slider",
+      "name": "How high the water gets",
+      "note": "How much of the screen becomes the tank.",
+      "default": 56,
+      "min": 20,
+      "max": 90,
+      "step": 2,
+      "unit": "%"
+    },
+    {
+      "id": "fish",
+      "type": "many",
+      "name": "Who lives in the tank",
+      "note": "Hunters and pike eat the others. Puffers are poisonous.",
+      "default": [
+        "minnow",
+        "hunter",
+        "puffer",
+        "mimic",
+        "pike",
+        "crab"
+      ],
+      "least": 1,
+      "options": [
+        {
+          "value": "minnow",
+          "label": "Minnows"
+        },
+        {
+          "value": "hunter",
+          "label": "Hunters"
+        },
+        {
+          "value": "puffer",
+          "label": "Puffers"
+        },
+        {
+          "value": "mimic",
+          "label": "Mimics"
+        },
+        {
+          "value": "pike",
+          "label": "Pike"
+        },
+        {
+          "value": "crab",
+          "label": "Crabs"
+        }
+      ]
+    },
+    {
+      "id": "howMany",
+      "type": "choice",
+      "name": "How many fish",
+      "default": "some",
+      "options": [
+        {
+          "value": "few",
+          "label": "A few"
+        },
+        {
+          "value": "some",
+          "label": "Some"
+        },
+        {
+          "value": "lots",
+          "label": "Lots"
+        }
+      ]
+    },
+    {
+      "id": "kelp",
+      "type": "choice",
+      "name": "Kelp",
+      "note": "Small fish hide in it.",
+      "default": "some",
+      "options": [
+        {
+          "value": "none",
+          "label": "None"
+        },
+        {
+          "value": "some",
+          "label": "Some"
+        },
+        {
+          "value": "thick",
+          "label": "Thick"
+        }
+      ]
+    }
+  ],
+  "looks": [
+    {
+      "name": "Peaceful tank",
+      "set": {
+        "fish": [
+          "minnow",
+          "mimic",
+          "crab"
+        ],
+        "howMany": "lots",
+        "kelp": "thick"
+      }
+    },
+    {
+      "name": "Deep water",
+      "set": {
+        "level": 86,
+        "howMany": "lots"
+      }
+    },
+    {
+      "name": "Downpour",
+      "set": {
+        "rain": 200
+      }
+    }
+  ]
+}

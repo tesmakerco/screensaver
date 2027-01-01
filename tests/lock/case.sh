@@ -2,7 +2,7 @@
 # case.sh CASE : everything (lock, desktop, screens) is a stand-in; nothing real is reached
 B=$(cd "$(dirname "$0")" && pwd); v=new c=$1; export T=$(mktemp -d /tmp/locktest-run-$v-$c-XXXX); [ -d "$T" ] || exit 1
 mkdir -p $T/p/bin $T/home/.config/omarchy $T/home/.config/scenesaver $T/x; RT=$(mktemp -d /tmp/ltXXXX); cp -r $B/shell $T/p/
-cp $B/../../bin/scenesaver $T/p/bin/scenesaver
+cp $B/../../bin/{scenesaver,vivariums.py} $T/p/bin/; cp -r $B/../../vivariums $T/p/
 case $c in gives|stays) echo '{"lockWaits": false}' > $T/home/.config/scenesaver/config.json;; esac
 [ $c = stays ] && touch $T/stubborn
 unset QT_QPA_PLATFORMTHEME XDG_CURRENT_DESKTOP QT_STYLE_OVERRIDE WAYLAND_DISPLAY DISPLAY HYPRLAND_INSTANCE_SIGNATURE DBUS_SESSION_BUS_ADDRESS

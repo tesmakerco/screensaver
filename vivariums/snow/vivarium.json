@@ -1,0 +1,143 @@
+{
+  "format": 1,
+  "name": "Snow",
+  "by": "built in",
+  "version": 1,
+  "file": "Snow.qml",
+  "icon": "",
+  "months": [
+    12,
+    1,
+    2
+  ],
+  "about": "Snow settles on your words and windows until nothing can be read. Roll snowballs into snowmen and plant a flag.",
+  "start": "quiet",
+  "sees": "picture",
+  "uses": [
+    "takeover",
+    "play"
+  ],
+  "goal": "Grow into a snowman and plant your flag higher than anyone else.",
+  "controls": [
+    ["Mouse", "red cap. Point to roll, click to jump"],
+    ["A D, W, S", "blue cap. Roll, jump, drop down"],
+    ["← →, ↑, ↓", "green cap. Roll, jump, drop down"]
+  ],
+  "tips": [
+    "Eat the big crystals. About eight make you a snowman.",
+    "A snowman eats anyone smaller. Keep away from bigger ones.",
+    "At full size you get a gold star and 12 seconds to climb. Your flag goes where you end up.",
+    "Jump again in the air to go higher or to break a fall. Falling too far breaks you.",
+    "Land on a head to knock crystals out of it."
+  ],
+  "settings": [
+    {
+      "id": "flakes",
+      "type": "slider",
+      "name": "Snowflakes",
+      "note": "How many are in the air. It takes over just as fast either way.",
+      "default": 100,
+      "min": 40,
+      "max": 200,
+      "step": 10,
+      "unit": "%"
+    },
+    {
+      "id": "wind",
+      "type": "choice",
+      "name": "Wind",
+      "note": "Gusts shake loose snow off words and trees.",
+      "default": "breezy",
+      "options": [
+        {
+          "value": "calm",
+          "label": "Calm"
+        },
+        {
+          "value": "breezy",
+          "label": "Breezy"
+        },
+        {
+          "value": "stormy",
+          "label": "Stormy"
+        }
+      ]
+    },
+    {
+      "id": "depth",
+      "type": "slider",
+      "name": "How deep it gets",
+      "note": "Where the pile stops rising. At 100% it covers about half the screen.",
+      "default": 100,
+      "min": 20,
+      "max": 100,
+      "step": 10,
+      "unit": "%"
+    },
+    {
+      "id": "trees",
+      "type": "choice",
+      "name": "Pine trees",
+      "default": "some",
+      "options": [
+        {
+          "value": "none",
+          "label": "None"
+        },
+        {
+          "value": "some",
+          "label": "A few"
+        },
+        {
+          "value": "forest",
+          "label": "Forest"
+        }
+      ]
+    },
+    {
+      "id": "rivals",
+      "type": "choice",
+      "name": "Computer snowballs",
+      "note": "The ones that roll about and compete with you.",
+      "default": "some",
+      "options": [
+        {
+          "value": "none",
+          "label": "None"
+        },
+        {
+          "value": "some",
+          "label": "A few"
+        },
+        {
+          "value": "crowd",
+          "label": "A crowd"
+        }
+      ]
+    }
+  ],
+  "looks": [
+    {
+      "name": "Gentle",
+      "set": {
+        "flakes": 60,
+        "wind": "calm",
+        "rivals": "none"
+      }
+    },
+    {
+      "name": "Winter forest",
+      "set": {
+        "wind": "calm",
+        "trees": "forest"
+      }
+    },
+    {
+      "name": "Blizzard",
+      "set": {
+        "flakes": 200,
+        "wind": "stormy"
+      }
+    }
+  ]
+}

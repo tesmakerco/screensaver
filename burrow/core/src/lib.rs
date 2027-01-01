@@ -14,7 +14,12 @@ const STEP: f32 = 1.0 / 120.0;
 #[repr(C)] pub struct BwInit { pub cw: u32, pub ch: u32, pub w: f32, pub h: f32, pub shot: *const u8, pub plain: *const u8, pub fog: *const u8, pub holes: *const f32, pub n_holes: u32, pub top: f32, pub seed: u32, pub speed: f32 }
 #[repr(C)] #[derive(Clone, Copy)] pub struct BwFrame { pub dt: f32, pub elapsed: f32, pub veil: f32, pub interactive: u8, pub play: u8, pub video: u8, pub pad: u8 }
 
+/// What the applet sets on Burrow's page. The defaults are how it always was.
+#[derive(Clone, Copy)] pub struct Tune { pub gore: f32, pub eyes: bool, pub guns: u8, pub fights: bool }
+impl Default for Tune { fn default() -> Self { Tune { gore: 1.0, eyes: true, guns: 0b111, fights: true } } }
+
 pub struct World {
+    pub tune: Tune,
     pub w: f32, pub h: f32, pub top: f32, speed: f32,
     pub terr: terrain::Terrain, heal: heal::Heal, noise: Noise, rng: Rng,
     /// The desktop as it was; dropped for good once the earth has covered it.
@@ -40,11 +45,29 @@ impl World {
         let mut relief = contrast::read(shot, cw, ch, (top / terrain::CELL).max(0.0) as usize, &noise);
         let terr = terrain::Terrain::new(cw, ch, &mut relief, holes);
         let n = clamp((4.0 + (w * h - 1.6e6) / 3.35e6 * 2.0).round(), 3.0, 8.0) as usize;
-        World { w, h, top, speed: if speed > 0.0 { speed } else { 4.0 }, heal: heal::Heal::new(), terr, noise, rng, shot: shot.to_vec(), fog: fog.to_vec(), edges: relief.edges,
+        World { tune: Tune::default(), w, h, top, speed: if speed > 0.0 { speed } else { 4.0 }, heal: heal::Heal::new(), terr, noise, rng, shot: shot.to_vec(), fog: fog.to_vec(), edges: relief.edges,
             worms: (0..n).map(|_| Worm::new()).collect(), leads: vec![Default::default(); n], shots: vec![], bits: vec![], players: Default::default(), dir: Default::default(), bulges: [0.0; 16],
             now: 0.0, t_scene: 0.0, owed: 0.0, stay_at: 0.0, play: false, interactive: false, video: false, joined: false, quarrel: None, calm: 6.0,
             kills: 0, thrown: 0, clods: 0, piled: 0, blasts: 0, ropes: 0, dug: 0, stuck: 0, along: 0.0, layers: [vec![], vec![]], failed: false }
     }
+
+    /// Before the first step. What: 0 how many worms (0: as many as fit the screen),
+    /// 1 blood (0 none, 1 subtle, 2 plenty), 2 eyes left behind, 3 the guns (a bit each,
+    /// Gun's order), 4 whether the computer's worms fight each other.
+    pub fn tune(&mut self, what: u8, v: f32) {
+        if !v.is_finite() { return }
+        match what {
+            0 => if v >= 1.0 && self.now == 0.0 { let n = (v as usize).clamp(1, 16); self.worms = (0..n).map(|_| Worm::new()).collect(); self.leads = vec![Default::default(); n] },
+            1 => self.tune.gore = clamp(v, 0.0, 2.0),
+            2 => self.tune.eyes = v > 0.5,
+            3 => if v as u8 & 0b111 != 0 { self.tune.guns = v as u8 & 0b111; self.players[0].gun = self.arm(self.players[0].gun); },
+            4 => self.tune.fights = v > 0.5,
+            _ => {}
+        }
+    }
+    pub fn has(&self, g: guns::Gun) -> bool { self.tune.guns >> g as u8 & 1 != 0 }
+    /// That gun, or the first one that is switched on.
+    pub fn arm(&self, g: guns::Gun) -> guns::Gun { if self.has(g) { g } else { guns::ALL.into_iter().find(|g| self.has(*g)).unwrap_or(g) } }
 
     pub fn step(&mut self, f: &BwFrame) {
         let real = if f.dt.is_finite() { clamp(f.dt, 0.0, 0.1) } else { 0.0 };
@@ -66,7 +89,7 @@ impl World {
                 if left > dt { self.worms[i].life = Life::Down(left - dt) }
                 else { let (x, y) = self.den(i); let g = self.worms[i].grown; self.dig_out(i, x, y, g) }
             }
-            if self.worms[i].alive() { let wish = if self.worms[i].player { self.orders() } else { self.think(i, dt) }; self.worms[i].wish = wish }
+            if self.worms[i].alive() { let wish = if self.worms[i].player { self.orders() } else { self.think(i, dt) }; self.worms[i].wish = wish; self.worms[i].gun = self.arm(self.worms[i].gun) }
         }
         self.owed += dt;
         while self.owed >= STEP {
@@ -142,6 +165,7 @@ fn guard<R>(w: *mut World, d: R, f: impl FnOnce(&mut World) -> R) -> R {
 /// # Safety
 /// `w` came from bw_new and is not used again.
 #[no_mangle] pub unsafe extern "C" fn bw_free(w: *mut World) { if !w.is_null() { let w = Box::from_raw(w); let _ = catch_unwind(AssertUnwindSafe(|| drop(w))); } }
+#[no_mangle] pub extern "C" fn bw_tune(w: *mut World, what: u8, value: f32) { guard(w, (), |w| w.tune(what, value)) }
 /// # Safety
 /// `f` points to a frame.
 #[no_mangle] pub unsafe extern "C" fn bw_step(w: *mut World, f: *const BwFrame) { if let Some(f) = f.as_ref() { guard(w, (), |w| w.step(f)) } }

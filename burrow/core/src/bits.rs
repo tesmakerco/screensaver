@@ -78,13 +78,13 @@ impl World {
     /// A red kept close to the ground at (x, y), so that blood is only noticed on a second
     /// look: as dark as the ground's own shade, and nearer to it while nobody plays.
     fn red(&self, x: f32, y: f32, c: Tone, dark: f32) -> Tone {
-        let g = self.ground(x, y); let k = if self.steered(0) { 0.62 } else { 0.35 };
+        let g = self.ground(x, y); let k = if self.steered(0) || self.tune.gore > 1.5 { 0.62 } else { 0.35 };
         let l = (0.3 * g[0] + 0.59 * g[1] + 0.11 * g[2]) * dark; let m = (0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]).max(1.0);
         let mut t = [0.0; 3]; for j in 0..3 { t[j] = mix(g[j] * dark, (c[j] * l / m).min(c[j] * 1.1), k) } t
     }
     /// A hit that does not kill: a few drops.
     pub fn bleed(&mut self, x: f32, y: f32, kx: f32, ky: f32, by: f32) {
-        for _ in 0..((2.0 + by / 4.0).min(12.0) * self.lively()) as usize { self.drip(x, y, 1.5, kx * 0.4, ky * 0.4) }
+        for _ in 0..((2.0 + by / 4.0).min(12.0) * self.lively() * self.tune.gore) as usize { self.drip(x, y, 1.5, kx * 0.4, ky * 0.4) }
     }
     fn drip(&mut self, x: f32, y: f32, most: f32, vx: f32, vy: f32) {
         let a = self.rng.f() * 6.283; let v = self.rng.r(0.2, most) * 76.0; let r = self.rng.r(0.8, 1.9); let life = self.rng.r(1.2, 3.0);
@@ -94,20 +94,21 @@ impl World {
     /// A worm blown to pieces, thrown the way it was going.
     pub fn burst(&mut self, x: f32, y: f32, vx: f32, vy: f32, head: f32, tone: Tone) {
         let l = self.lively(); let s = clamp(260.0 / hyp(vx, vy).max(1.0), 0.0, 1.0) * 0.55; let (vx, vy) = (vx * s, vy * s);
-        for k in 0..((14 + self.rng.n(5)) as f32 * l).round() as usize {
+        let gore = self.tune.gore;
+        for k in 0..((14 + self.rng.n(5)) as f32 * l * gore).round() as usize {
             let a = self.rng.f() * 6.283; let v = self.rng.r(40.0, 210.0); let r = head * mix(0.33, 0.8, self.rng.f().powf(1.4));
             let t = self.red(x, y, MEAT[k % 3], [0.45, 0.58, 0.72][k % 3]); let life = self.rng.r(6.0, 8.0);
             self.fx(Kind::Meat, k as u8, x + a.cos() * 4.0, y + a.sin() * 4.0, a.cos() * v + vx, a.sin() * v - 90.0 + vy, r, life, 1.0, t);
         }
-        for _ in 0..if l > 0.5 { 2 } else { 0 } { let (a, b) = (self.rng.r(-120.0, 120.0), self.rng.r(-210.0, -80.0)); let (n, life) = (self.rng.n(200) as u8, self.rng.r(26.0, 48.0)); self.fx(Kind::Eye, n, x, y - 3.0, a + vx, b + vy, head * 0.45, life, 0.0, [0.0, 0.0, 1.0]) }
+        for _ in 0..if l > 0.5 && self.tune.eyes { 2 } else { 0 } { let (a, b) = (self.rng.r(-120.0, 120.0), self.rng.r(-210.0, -80.0)); let (n, life) = (self.rng.n(200) as u8, self.rng.r(26.0, 48.0)); self.fx(Kind::Eye, n, x, y - 3.0, a + vx, b + vy, head * 0.45, life, 0.0, [0.0, 0.0, 1.0]) }
         // a dozen at most: the oldest nod off
         let eyes: Vec<usize> = (0..self.bits.len()).filter(|k| self.bits[*k].kind == Kind::Eye).collect();
         if eyes.len() > 12 { let mut by = eyes.clone(); by.sort_by(|a, b| self.bits[*b].age.total_cmp(&self.bits[*a].age)); for k in &by[..eyes.len() - 12] { let b = &mut self.bits[*k]; b.age = b.age.max(b.life - 4.0) } }
-        for _ in 0..(26.0 * l) as usize { self.drip(x, y, 3.0, vx, vy) }
+        for _ in 0..(26.0 * l * gore) as usize { self.drip(x, y, 3.0, vx, vy) }
         // and a little of its own skin; only that while the desktop is still there
-        for _ in 0..mix(22.0, 6.0, l) as usize { let a = self.rng.f() * 6.283; let v = self.rng.r(30.0, 170.0); let q = self.rng.r(1.4, 2.6); self.loose(x, y, a.cos() * v + vx, a.sin() * v - 70.0 + vy, q, tone) }
+        for _ in 0..mix(22.0, 6.0, l * gore.min(1.0)) as usize { let a = self.rng.f() * 6.283; let v = self.rng.r(30.0, 170.0); let q = self.rng.r(1.4, 2.6); self.loose(x, y, a.cos() * v + vx, a.sin() * v - 70.0 + vy, q, tone) }
         let haze = self.red(x, y, MEAT[1], 0.7);
-        for _ in 0..4 { let (a, b) = (self.rng.r(-26.0, 26.0), self.rng.r(-34.0, 8.0)); let q = self.rng.r(6.0, 11.0); self.dust(x, y, a, b, q, 0.7, 0.25 * l, haze) }
+        if gore > 0.0 { for _ in 0..4 { let (a, b) = (self.rng.r(-26.0, 26.0), self.rng.r(-34.0, 8.0)); let q = self.rng.r(6.0, 11.0); self.dust(x, y, a, b, q, 0.7, 0.25 * l, haze) } }
     }
 
     fn room(&mut self) -> bool {

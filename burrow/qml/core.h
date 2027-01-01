@@ -23,6 +23,7 @@ struct BwVertex {
 };
 World *bw_new(const BwInit *);
 void bw_free(World *);
+void bw_tune(World *, quint8 what, float value);   // lib.rs, Tune
 void bw_step(World *, const BwFrame *);
 void bw_pointer(World *, float x, float y);
 void bw_pointer_gone(World *);

@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "name": "Fireflies",
+  "by": "you",
+  "version": 1,
+  "about": "Fireflies drift over dark grass. Move the mouse and they come to it, click and they scatter.",
+  "start": "open",
+  "sees": "nothing",
+  "uses": ["play"],
+  "goal": "Gather them, then scatter them.",
+  "controls": [
+    ["Mouse", "call them"],
+    ["Click", "scatter them"]
+  ],
+  "settings": [
+    { "id": "many", "type": "slider", "name": "Fireflies", "default": 60, "min": 10, "max": 200, "step": 10 },
+    { "id": "glow", "type": "colour", "name": "Glow", "default": "#d8ff6a" },
+    { "id": "mood", "type": "choice", "name": "Mood", "note": "How quickly they move about.", "default": "calm",
+      "options": [{ "value": "calm", "label": "Calm" }, { "value": "busy", "label": "Busy" }] },
+    { "id": "grass", "type": "switch", "name": "Grass", "default": true }
+  ],
+  "looks": [
+    { "name": "Swarm", "set": { "many": 200, "mood": "busy" } },
+    { "name": "Embers", "set": { "glow": "#ff8a3c", "grass": false } }
+  ]
+}

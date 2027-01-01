@@ -10,6 +10,7 @@ for c in killboth killall leave; do ./own.sh $c 2>/dev/null >> "$out" & done; wa
 sort "$out"; bad=$(grep -vE 'end=LOCKED|quick:.*locks=1 .*end=no|(calm|gap):.*locks=0 .*end=no' "$out"); n=$(wc -l < "$out")
 python3 -B ./settings.py || bad=settings
 python3 -B ./video.py || bad=video
+python3 -B ./vivariums.py || bad=vivariums
 ./scene.sh || bad=scene
 ./applet.sh || bad=applet
 grep -q SCREENS-LEFT-ON "$out" && bad=screens; rm -f "$out"

@@ -58,6 +58,8 @@ Item {
   onWidthChanged: if (waiting) begin()
   onHeightChanged: if (waiting) begin()
 
+  // What is set on this vivarium's own page in the applet (vivariums/*/vivarium.json).
+  function opt(key, usual) { return app && app.opt ? app.opt(key, usual) : usual }
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v) }
 
   function begin() {
@@ -76,7 +78,8 @@ Item {
       px: -1, py: -1, lastPx: -1, lastPy: -1, pvx: 0, pvy: 0, pointerAt: 0,
       groundDirty: false, slide: null, slides: 0, live: [], groundAt: 0,
       mean: 0, sweep: 0, K: 1, keff: 1, checkAt: 0, logAt: 0, nextSpawn: 2,
-      maxBalls: Math.round(clamp(W / 380, 4, 10)), manMass: Math.PI * 26 * 26, fullMass: 1.9 * Math.PI * 36 * 36,
+      maxBalls: Math.round(clamp(W / 380, 4, 10) * ({ none: 0, crowd: 1.8 }[opt("rivals", "some")] ?? 1)),
+      deep: 0.56 * clamp(opt("depth", 100) / 100, 0.1, 1), windy: { calm: 0.35, stormy: 2 }[opt("wind", "breezy")] ?? 1, manMass: Math.PI * 26 * 26, fullMass: 1.9 * Math.PI * 36 * 36,
       gems: [], gemAt: 0, flags: [], planted: 0, stomps: 0, cracks: 0, splats: 0,
       // players: 0 pointer, 1 WASD + Space, 2 arrows + Enter
       players: [
@@ -125,7 +128,7 @@ Item {
 
     // flakes: bigger and more of them at higher speed, a good third in front
     var big = 1.6 * Math.pow(speed, 0.3)
-    var count = Math.round(clamp(W * H / 7000 * Math.pow(speed, 0.3), 120, 900))
+    var count = Math.round(clamp(W * H / 7000 * Math.pow(speed, 0.3), 120, 900) * clamp(opt("flakes", 100) / 100, 0.3, 2))
     var areaSum = 0, vySum = 0
     // Flakes ride in bands: one item per band moves each frame and carries its
     // two dozen flakes along, which costs far less than moving every flake.
@@ -152,11 +155,11 @@ Item {
     S.count = count
     S.areaMean = areaSum / count
     // less the quiet start, which hardly piles anything
-    S.needed = 0.45 * gw * gh / (1200 / speed - 0.6 * quiet)
+    S.needed = 0.8 * S.deep * gw * gh / (1200 / speed - 0.6 * quiet)
     S.K = 0.3 * S.needed * S.cellA / (count / (H / (vySum / count)) * S.areaMean)
 
     // a few pines along the drifts
-    var nt = Math.round(W / 430), tx = 0
+    var nt = Math.round(W / 430 * ({ none: 0, forest: 3 }[opt("trees", "some")] ?? 1)), tx = 0
     for (i = 0; i < nt; i++) {
       tx = (i + 0.2 + Math.random() * 0.6) * W / nt
       S.trees.push({ id: i + 1, x: tx, y: 0, top: 0, span: 1, hw: 0, load: 0, cap: 1, shookAt: 0, since: 0, planted: false, at: Math.random() * 25, item: treeComp.createObject(treeLayer, { size: 1.0 + Math.random() * 1.0 }) })
@@ -985,16 +988,16 @@ Item {
     var target = Math.round(2 + (S.flakes.length - 2) * ramp * ramp * ramp)
 
     // wind, with a gust now and then that shakes blobs loose
-    var wind = Math.sin(clock * 0.07) * 14 + Math.sin(clock * 0.23 + 1) * 7
+    var wind = (Math.sin(clock * 0.07) * 14 + Math.sin(clock * 0.23 + 1) * 7) * S.windy
     if (clock > S.gustAt) {
       S.gustEnd = clock + 2.6 + Math.random() * 1.6
-      S.gustAt = S.gustEnd + 35 + Math.random() * 55
+      S.gustAt = S.gustEnd + (35 + Math.random() * 55) / S.windy
       S.gustDir = Math.random() < 0.5 ? -1 : 1
     }
     var gust = 0
     if (clock < S.gustEnd) {
       var gu = 1 - Math.abs((S.gustEnd - clock) / 2.1 - 1)
-      gust = S.gustDir * 240 * clamp(gu * 1.6, 0, 1)
+      gust = S.gustDir * 240 * Math.min(1.4, S.windy) * clamp(gu * 1.6, 0, 1)
       wind += gust
       if (S.nb && S.open > 0 && Math.random() < dt * 12) {
         var gj = Math.floor(Math.random() * S.nb)
@@ -1007,7 +1010,7 @@ Item {
       S.K = 0.85 * S.needed * S.cellA / (S.landed / S.flakeTime * S.count * S.areaMean)
       console.log("snow: " + S.count + " flakes, " + S.np + " platforms, " + S.nb + " sections, each flake piles " + S.K.toFixed(2) + "x its own area")
     }
-    S.keff = S.K * Math.max(0, 1 - S.mean / (0.56 * gh)) * app.warp / S.cellA
+    S.keff = S.K * Math.max(0, 1 - S.mean / (S.deep * gh)) * app.warp / S.cellA
     var fillGain = 1.2 * Math.sqrt(speed) * app.warp
 
     stepTrees(gust)

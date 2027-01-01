@@ -91,14 +91,14 @@ impl World {
         self.pointer(x, y); self.wake();
         self.trigger(|q| if b == 0 { q.left = down } else { q.right = down });
     }
-    pub fn pick(&mut self, g: Gun) { self.players[0].gun = g; self.players[0].fire = 0.0 }
+    pub fn pick(&mut self, g: Gun) { if !self.has(g) { return } self.players[0].gun = g; self.players[0].fire = 0.0 }
     pub fn key(&mut self, a: u8, down: bool) {
         if a as usize >= KEYS { return }
         self.wake();
         if (PICK..=BACK).contains(&a) {
             if !down { return }
             let (now, n) = (self.players[0].gun as usize, ALL.len());
-            let to = match a { NEXT => now + 1, BACK => now + n - 1, _ => (a - PICK) as usize };
+            let to = match a { NEXT | BACK => { let by = if a == NEXT { 1 } else { n - 1 }; (1..=n).map(|k| now + k * by).find(|k| self.has(ALL[k % n])).unwrap_or(now) } _ => (a - PICK) as usize };
             self.pick(ALL[to % n]);
             return;
         }

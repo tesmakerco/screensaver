@@ -21,4 +21,6 @@ done
 for n in $(grep -hoE '\bapp\.[a-zA-Z]+' $B/../../shell/*.qml | sort -u | sed 's/app\.//' | grep -vx paused); do
   grep -qE "(property [a-z]+|function|id:) $n\b" $B/../../shell/shell.qml || { bad=1; echo "scene: FAILED, shell.qml has no $n"; }
 done
+# Box.qml has to use the name the built box goes by, or nothing people made would load
+t=$B/../../box/import/Wallbox; grep -q 'WallpaperBox {' $B/../../shell/Box.qml && { [ ! -d $t ] || grep -q 'WallpaperBox' $t/*.qmltypes; } || { bad=1; echo "scene: FAILED, Box.qml and box/ disagree about the name"; }
 [ $bad = 0 ] && echo "scene: ok"; exit $bad
