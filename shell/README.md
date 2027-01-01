@@ -3,9 +3,7 @@
 Loaded by `qs -p shell` from `bin/scenesaver`, which passes the runtime folder
 in `SCENESAVER_DIR`. Full notes: `../docs/how-it-works.md`.
 
-Keep scenes (snow, rain, worms, and future ones such
-as an ant or Lemmings) fairly separate as independent,
-pluggable scene modules that drop into the shared framework, which owns the
+Each vivarium is a module of its own in the shared framework, which owns the
 universal triggers, settings, idle start with no mouse move, and playing-video
 window avoidance. 
 
@@ -19,6 +17,7 @@ window avoidance.
 | `Wet.qml` | Rain / fish tank scene: rain washing sections, silt and sand, rising water, rock ledges with coral, fish AI, three players. |
 | `Burrow.qml` | Worms scene: passes time and input to the world in `../burrow` and draws it. |
 | `BurrowPanel.qml` | Worms: a thin strip on the bottom edge with the guns while somebody plays; its keys go after 15 s. |
+| `Box.qml` | Every made vivarium, Ants too: passes time, input and what it may know of the desktop to the box in `../box`, which runs its `scene.js` and draws it. |
 | `Wallpaper.qml` | The desktop's wallpaper as the screensaver, never interactive. |
 | `Crystal.qml`, `Flag.qml` | Snow: the snowflake to eat, and what a full-grown snowman leaves. |
 | `Shell.qml` | Rain: the shell a player leaves its pearl in. |
@@ -37,7 +36,7 @@ SCENESAVER_DIR=$XDG_RUNTIME_DIR/scenesaver SCENESAVER_TEST=1 SCENESAVER_ONLY=HDM
 ## How to play
 
 Up to three players once the scene is interactive. Keyboard players join on
-their first key. Esc / Q leave (in Burrow only Esc).
+their first key. Esc / Q leave (in Worms, Ants and made ones only Esc).
 
 ### Snow (`Snow.qml`)
 

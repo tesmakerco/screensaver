@@ -1,24 +1,42 @@
-# Idle Scenes for Omarchy
+# Desktoporama for Omarchy
 
-A screensaver you can play, for the [Omarchy](https://github.com/basecamp/omarchy) desktop. Leave the
-computer alone and snow piles up on your windows, rain washes the text away and fills a fish tank, or
-worms dig up the whole desktop. After a while characters appear and up to three people can play.
+A library of vivariums for the [Omarchy](https://github.com/basecamp/omarchy) desktop. A vivarium is a
+screensaver with something living in it. Leave the computer alone and it slowly takes over your desktop:
+snow piles up on your windows, rain washes the text away and fills a fish tank, worms dig it all up, or
+ants carry your words off. You can watch, or join in.
 
 ![Snow piling up over a desktop](docs/snow.jpg)
 
-| Rain and the fish tank | Worms |
-|---|---|
-| ![Rain](docs/rain.jpg) | ![Worms](docs/worms.jpg) |
+| Rain and the fish tank | Worms | Ants |
+|---|---|---|
+| ![Rain](docs/rain.jpg) | ![Worms](docs/worms.jpg) | ![Ants](vivariums/ants/preview.jpg) |
 
-(The pictures are from the standalone Idle Scenes app, which shares these scenes. That one needs no Omarchy.)
+The applet in the bar picks what comes up and when, when the computer locks, and when the screens go
+off, plugged in and on battery. Every vivarium has a page there with its own settings, its looks and how
+to play it.
 
-A small applet in the bar picks what comes up and when, when the computer locks, and when the screens go
-off, plugged in and on battery.
+There is also [Desktoporama](https://github.com/tesmakerco/desktoporama) for other Linux desktops, an app
+with its own window. It has Snow, Rain and Worms, but not yet Ants, the settings or vivariums of your own.
+
+## Make your own
+
+A vivarium is two files. Give your agent [the guide](vivariums/README.md) and tell it your idea, or read it
+yourself:
+
+```
+scenesaver new "Night garden"        # a folder that already works, to change
+scenesaver check night-garden        # runs it without a screen and says what is wrong
+scenesaver start night-garden
+```
+
+Read the `scene.js` of one you got from somebody else before you run it. It runs in a closed box without
+internet or files, but that box is part of the screensaver's own process.
 
 ## What it needs
 
-Omarchy 4 (made and used on 4.0.6 with Hyprland; nothing else has been tried), `grim`, Python 3, and for the
-worms Qt 6.5 or later with its headers, CMake, a C++ compiler and Rust. On Arch:
+Omarchy 4 (made and used on 4.0.6 with Hyprland; nothing else has been tried), `grim`, Python 3, and for
+Worms, Ants and your own ones Qt 6.5 or later with its headers, CMake and a C++ compiler. Worms also needs
+Rust. On Arch:
 
 ```
 sudo pacman -S --needed base-devel cmake rust qt6-base qt6-declarative grim libpulse
@@ -29,14 +47,16 @@ sudo pacman -S --needed base-devel cmake rust qt6-base qt6-declarative grim libp
 From the folder you cloned this into:
 
 ```
-burrow/build.sh                                   # the worms; without it that scene turns into snow
+burrow/build.sh                                   # Worms; without it that one turns into snow
+box/build.sh                                      # Ants and your own; without it they turn into snow
 mkdir -p ~/.local/bin ~/.config/omarchy/plugins
 ln -s "$PWD/bin/scenesaver" ~/.local/bin/scenesaver
 ln -s "$PWD/plugin/tesmaker.idlescene" ~/.config/omarchy/plugins/
 omarchy plugin enable tesmaker.idlescene right
 ```
 
-Now **Start now** in the applet, or `scenesaver start snow` (or `wet`, `burrow`), starts a scene. Esc leaves.
+Now **Start now** in the applet, or `scenesaver start snow` (or `wet` for Rain, `burrow` for Worms, `ants`),
+starts one. Esc leaves.
 
 **To have it come up by itself**, and to let the applet set the lock, screen-off and sleep times, also:
 
@@ -58,10 +78,25 @@ that it locks, before you rely on it. `scenesaver-power` writes the times into t
 
 **Lock screen stays lit** in the applet does nothing with Omarchy's own lock screen.
 
+## Update
+
+This was called Idle Scenes for Omarchy. Your settings, the links above and the commands stay as they are.
+In the folder you cloned:
+
+```
+git pull
+burrow/build.sh && box/build.sh
+omarchy restart shell
+```
+
+Until both are built again, Worms plays without its new settings and Ants shows snow. Locking is not
+affected. GitHub sends the repo's old address on to this one.
+
 ## How to play
 
-Anyone can join once the scene is interactive. Keyboard players join on their
-first key. Esc always leaves; Q does too, except in Burrow, where it swaps the gun.
+The applet has this too, for each vivarium. Anyone can join once it is interactive. Keyboard players join on their
+first key. Esc always leaves; Q does too, except in Worms, where it swaps the gun, and in
+Ants and made ones.
 
 ### Snow
 
@@ -163,20 +198,27 @@ is its health, the one under it shows a gun loading. A beaten worm comes apart i
 red lumps, and digs out again after 2.5 s. Leave your worm alone for 8 s and it plays by
 itself.
 
+### Ants
+
+Nobody wins. **Click** drops a crumb, **right click** blows the ants away. They go for crumbs before your
+words, and the nest grows with everything they bring home.
+
 ## Changing it
 
 | Path | What it is |
 |---|---|
 | `bin/scenesaver` | The launcher (Python): takes the picture of the screens, plans the platforms, starts the scene. See `bin/README.md`. |
-| `shell/` | The scenes: Quickshell QML and shaders. See `shell/README.md`. |
+| `vivariums/` | One folder for each vivarium: what it is, its settings, looks and how to play. With [the guide](vivariums/README.md), a starter in `template/`, and Ants. |
+| `bin/vivariums.py` | Reads and checks those folders, and the ones in `~/.local/share/scenesaver/vivariums`. |
+| `shell/` | Snow, Rain and Worms on screen: Quickshell QML and shaders. See `shell/README.md`. |
+| `box/` | The closed box that Ants and made vivariums run in, and the checker. |
 | `burrow/` | The worms' world: a Rust core and a C++ QML module. |
 | `plugin/tesmaker.idlescene/` | The bar applet. |
 | `plugin/tesmaker.idle/`, `bin/scenesaver-power`, `systemd/` | Starting by itself, and the times. |
 | `tests/lock/run.sh`, `plugin/tesmaker.idle/tests/run.sh` | Tests, off screen. They never lock your session. |
 | [docs/how-it-works.md](docs/how-it-works.md) | Settings, design and known problems. |
 
-To add a scene, put its QML file in `shell/` and one line in `SCENES` in `bin/scenesaver`; the shell and the
-applet read that list.
+To add a vivarium, follow [the guide](vivariums/README.md). The launcher and the applet need no change.
 
 ## Credits
 

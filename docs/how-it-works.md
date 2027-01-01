@@ -27,7 +27,8 @@ For changing the code. To install and play, see the [README](../README.md).
    `qs -p shell`. Captures are mode-0700 and deleted when the scene ends
    (kept with `SCENESAVER_KEEP=1`).
 4. **Scene.** `shell/shell.qml` opens one overlay per screen, handles leaving
-   and locking, and loads the scene's QML file.
+   and locking, and loads the vivarium's QML file. Snow, Rain and Worms have one each; Ants
+   and made ones share `Box.qml`, which runs their `scene.js` in `box/`.
 5. **Applet.** `tesmaker.idlescene` in `~/.config/omarchy/shell.json` (right bar
    section).
 
@@ -38,7 +39,7 @@ For changing the code. To install and play, see the [README](../README.md).
 
 | Key | Meaning |
 |---|---|
-| `pluggedShow`, `batteryShow` | What comes up: `auto` (snow in Dec, Jan, Feb; rain otherwise), `snow`, `wet` (shown as Rain), `burrow`, `wallpaper` (the desktop's own, dismissed by any movement), `stock` (the old text screensaver) or `none`. |
+| `pluggedShow`, `batteryShow` | What comes up: `auto` (snow in Dec, Jan, Feb; rain otherwise), `shuffle`, `snow`, `wet` (shown as Rain), `burrow` (shown as Worms), `ants`, the id of one of your own, `wallpaper` (the desktop's own, dismissed by any movement), `stock` (the old text screensaver) or `none`. |
 | `pluggedStart`, `batteryStart` | Minutes without input before it does. |
 | `pluggedLock`, `batteryLock` | Minutes without input before the session locks, 0 for never. |
 | `pluggedOff`, `batteryOff` | Minutes without input before every screen goes off, 0 for never. A scene still up ends, and locks if the lock was waiting for it. |
@@ -48,6 +49,7 @@ For changing the code. To install and play, see the [README](../README.md).
 | `overVideo` | false: no scene starts while a video plays. true: plugged in, it starts round a video in a window, if that video holds the screen awake (browsers do, Plex does not). See *A video playing*. |
 | `interactiveMinutes` | Minutes after the start before characters appear and input stops dismissing it. |
 | `speed` | 0.25 to 16; 1 fills the screen in about 20 minutes, 16 in about 75 s (snow and rain; Burrow takes as long as its worms do, see there). Above 4 the rain and snow also fall visibly faster. It never changes how fast fish, snowballs, snowmen or worms move, grow or play. The top is meant to feel too fast. |
+| `vivariums` | What was picked on each one's own page, by id, written by `scenesaver tune` and `look`. Only what differs from its defaults is kept. |
 
 A config from before 2026-12-28 (`enabled`, `scene`, `startMinutes`, `lockMinutes`) is
 read as the plugged-in choice and start time; the first change writes the new keys.
@@ -70,7 +72,8 @@ On battery an app that asks to stay awake is obeyed: no screensaver, lock or scr
 until it lets go. Plugged in, only a video or a full-screen window is.
 
 Other commands: `scenesaver status`, `scenesaver get`,
-`scenesaver start [auto|snow|wet|burrow|wallpaper]`, `scenesaver stop`.
+`scenesaver start [auto|shuffle|ID|wallpaper]`, `scenesaver stop`, and `tune`, `look`, `new` and
+`check` (see `../bin/README.md`).
 
 ## How a run goes
 
@@ -258,7 +261,22 @@ colour (limit 26) so coloured and faint writing counts too. Drawn by
   plankton=… eggs=… fish m/h/p/mi/pk/c=… players=… dead=… eaten=… poisoned=…
   lunges=…`.
 
-## Burrow model (worms)
+## Made vivariums and the box
+
+A vivarium is a folder with a `vivarium.json`: what it is, its settings, looks and how to play
+(`bin/vivariums.py` reads and checks it; guide: `vivariums/README.md`). The built-in ones are in
+`vivariums/`, your own in `~/.local/share/scenesaver/vivariums`. Settings stay when one is removed
+for a while. One that cannot be read is left out and named in `status` under `broken`.
+
+Ants and made ones also have a `scene.js`. It runs in the box (`box/`): a JavaScript engine with no
+files, programs or internet, given only what `sees` asks for, with a limit on time and memory. One
+that hangs or breaks is stopped and snow takes over; locking is the shell's and the launcher's
+business and goes on as always. The box is in the screensaver's own process, so it is no reason to
+trust a stranger's script.
+
+Inside `box/` the code still says wallpaper (`WallpaperBox`, `wallpaper-check`).
+
+## Worms model (`burrow`)
 
 Worms take over the desktop from underneath, slowly, and then go on forever.
 Three of the earlier game's guns, its digging and its swing rope. No rounds, score, sound or shake; blasts light
@@ -362,7 +380,8 @@ cargo run --release --offline --example lab -- eyes /tmp/eyes 3      # close-ups
 
 `build.sh` downloads nothing and puts the module in `burrow/import/Burrow`, which
 is not kept in git: build it once after cloning. `burrow/build` and
-`burrow/core/target` are not either. Rebuild after a Qt upgrade if the scene falls back to
+`burrow/core/target` are not either. `box/build.sh` does the same for the box, into `box/import/Wallbox`
+and `box/bin`. Rebuild after a Qt upgrade if the scene falls back to
 snow. The guns and the new colours have only been checked in an invisible
 compositor, with OpenGL, and by a stand-in player.
 
