@@ -1,9 +1,11 @@
 # Desktoporama for Omarchy
 
-A library of vivariums for the [Omarchy](https://github.com/basecamp/omarchy) desktop. A vivarium is a
-screensaver with something living in it. Leave the computer alone and it slowly takes over your desktop:
-snow piles up on your windows, rain washes the text away and fills a fish tank, worms dig it all up, or
-ants carry your words off. You can watch, or join in.
+An add-on for people who use [Omarchy](https://github.com/basecamp/omarchy): a library of vivariums that
+plugs into its bar. On any other Linux desktop you want the main app,
+[Desktoporama](https://github.com/tesmakerco/desktoporama). A vivarium is a screensaver with something
+living in it. Leave the computer alone and it slowly takes over your desktop: snow piles up on your
+windows, rain washes the text away and fills a fish tank, worms dig it all up, or ants carry your words
+off. You can watch, or join in.
 
 ![Snow piling up over a desktop](docs/snow.jpg)
 
@@ -15,8 +17,8 @@ The applet in the bar picks what comes up and when, when the computer locks, and
 off, plugged in and on battery. Every vivarium has a page there with its own settings, its looks and how
 to play it.
 
-There is also [Desktoporama](https://github.com/tesmakerco/desktoporama) for other Linux desktops, an app
-with its own window. It has Snow, Rain and Worms, but not yet Ants, the settings or vivariums of your own.
+The main app has a window of its own and needs nothing from Omarchy. It has Snow, Rain and Worms, but not
+yet Ants, the settings or vivariums of your own.
 
 ## Make your own
 
@@ -34,9 +36,10 @@ internet or files, but that box is part of the screensaver's own process.
 
 ## What it needs
 
-Omarchy 4 (made and used on 4.0.6 with Hyprland; nothing else has been tried), `grim`, Python 3, and for
-Worms, Ants and your own ones Qt 6.5 or later with its headers, CMake and a C++ compiler. Worms also needs
-Rust. On Arch:
+Omarchy 4's bar, lock screen and commands. It was made with the Omarchy 4.0.6 packages on another
+Arch-based system with Hyprland. It has not been tried on a full Omarchy install, or with any other
+version, so reports are welcome. Also `grim`, Python 3, and for Worms, Ants and your own ones Qt 6.5 or
+later with its headers, CMake and a C++ compiler. Worms also needs Rust. On Arch:
 
 ```
 sudo pacman -S --needed base-devel cmake rust qt6-base qt6-declarative grim libpulse
