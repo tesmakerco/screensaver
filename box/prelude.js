@@ -1,14 +1,17 @@
 // What every scene.js finds ready: `w` (the world), `draw`, and a few helpers.
 // Runs inside the box before scene.js. `host` is the C++ side; only the functions
-// below ever touch it, and a scene cannot reach it.
+// below ever touch it, and a scene is given no way to it. It can replace what the language
+// itself has, though, so nothing in here is a lock: Box::take looks through all that is drawn.
 (function (host, G) {
   "use strict"
   var w = { width: 0, height: 0, time: 0, takeover: 0, canPlay: false, playing: false, mouse: { x: -1, y: -1, down: false, here: false }, keys: {},
     settings: {}, words: [], windows: [], videos: [], saved: null, screen: { number: 0, count: 1, main: true } }
-  var buf = new Float32Array(65536), n = 0, LIMIT = 4000000
+  var buf = null, n = 0, LIMIT = 4000000
   var a = 1, b = 0, c = 0, d = 1, e = 0, f = 0, size = 1     // where `draw.at` has moved to
   var tones = {}, count = 0, words = {}
-  var dusk = 0      // how dark a quiet start has made the desktop underneath by now
+  var Floats = Float32Array      // ours, whatever the scene does to the one it sees
+
+  buf = new Floats(65536)
 
   // Every scene number passes here once. One that is not a number would
   // otherwise draw nothing and say nothing.
@@ -19,7 +22,9 @@
   function room(k) {
     if (n + k <= buf.length) return true
     if (buf.length >= LIMIT) throw new Error("too much drawn in one frame")
-    var more = new Float32Array(Math.min(LIMIT, Math.max(buf.length * 2, n + k))); more.set(buf); buf = more
+    var more = new Floats(Math.min(LIMIT, Math.max(buf.length * 2, n + k))), i
+    for (i = 0; i < n; i++) more[i] = buf[i]
+    buf = more
     return true
   }
   function tone(v) {
@@ -67,14 +72,7 @@
     var kx = got[1] / w.width, ky = got[2] / w.height
     if (wide === undefined) wide = sw
     if (high === undefined) high = sh
-    // As dark as the desktop around it: black first, then the picture with less of itself.
-    if (dusk > 0) {
-      num(x, "x"); num(y, "y"); num(wide, "the width"); num(high, "the height")
-      var q = alpha === undefined ? 1 : Math.max(0, Math.min(1, num(alpha, "the see-through part"))), left = q * (1 - dusk)
-      var mx = x + wide / 2, my = y + high / 2, ux = Math.cos(turn || 0) * wide / 2, uy = Math.sin(turn || 0) * wide / 2, vx = -Math.sin(turn || 0) * high / 2, vy = Math.cos(turn || 0) * high / 2
-      if (q > 0) poly([mx - ux - vx, my - uy - vy, mx + ux - vx, my + uy - vy, mx + ux + vx, my + uy + vy, mx - ux + vx, my - uy + vy], 0, "#000000", 1 - (1 - q) / (1 - left))
-      alpha = left
-    }
+    // Box::take makes it as dark as the desktop is by then.
     picture(got[0], num(sx, "sx") * kx, num(sy, "sy") * ky, num(sw, "sw") * kx, num(sh, "sh") * ky, x, y, wide, high, alpha, turn, sw > 2 || sh > 2)
   }
 
@@ -173,7 +171,6 @@
     frame: function (dt, time, takeover, canPlay, playing) {
       w.time = time; w.takeover = takeover; w.canPlay = canPlay; w.playing = playing
       n = 0; a = d = size = 1; b = c = e = f = 0
-      dusk = w.overDesktop ? Math.max(0, Math.min(1, takeover * 2 - 1)) : 0      // the same sum as in Box.qml and check.cpp
       call("frame", [dt])
       return n
     },

@@ -22,7 +22,7 @@ Item {
   property real touchedAt: -100
   readonly property real takeover: app ? Math.min(1, clock * app.speed / 1200) : 0
   // The desktop goes dark in the second half. The box darkens the pieces of it that it
-  // draws by the same sum (prelude.js). If the box stops, so does its clock: then the shell's.
+  // draws by the same sum (Box::take). If the box stops, so does its clock: then the shell's.
   readonly property real dusk: failed ? (app ? app.veil : 0) : Math.max(0, takeover * 2 - 1)
   property bool waiting: false
 
@@ -72,8 +72,9 @@ Item {
     }
   }
 
-  // Full cover from the start, or (a quiet start) in time: whatever it draws, nothing on
-  // the desktop can be read by the end, same as with snow and rain.
+  // Full cover from the start, or (a quiet start) in time. Pieces of the desktop that it
+  // draws on top go dark with it, so nothing on the desktop can be read by the end, same as
+  // with snow and rain.
   Rectangle { id: cover; anchors.fill: parent; color: "black"; opacity: 0; visible: !scene.quiet; Behavior on opacity { NumberAnimation { duration: 2500; easing.type: Easing.InOutQuad } } }
   Rectangle { anchors.fill: parent; color: "black"; visible: scene.quiet; opacity: scene.dusk }
   Item {

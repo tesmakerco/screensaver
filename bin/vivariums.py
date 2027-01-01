@@ -35,6 +35,18 @@ NAME = re.compile(r"[a-z][a-z0-9-]{1,31}")
 KEY = re.compile(r"[a-zA-Z][a-zA-Z0-9]{0,31}")
 
 
+MARKUP = re.compile(r"<\s*[a-zA-Z/!?]")
+
+
+def strings(v):
+    """Every string anywhere in it."""
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, (list, dict)):
+        for one in ([*v, *v.values()] if isinstance(v, dict) else v):
+            yield from strings(one)
+
+
 def is_num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) < 1e9
 
@@ -98,6 +110,9 @@ def problems(w, ours=False):
     for key in sorted(set(w) - KEYS - (OURS if ours else set())):
         bad.append(f'"{key}" is not something a vivarium.json can say' + (" (only the built-in ones)" if key in OURS else ""))
 
+    if any(MARKUP.search(t) for t in strings(w)):
+        bad.append('no "<" straight before a letter: words are shown as they are, not as a web page')
+
     def words(key, most, needed=True):
         v = w.get(key)
         if v is None and not needed:
@@ -132,6 +147,8 @@ def problems(w, ours=False):
         bad.append('"tips" is a list of at most 6 lines, each at most 100 letters')
     if isinstance(controls, list) and len(controls) > 10:
         bad.append("at most 10 controls fit in How to play")
+    elif isinstance(controls, list) and any(isinstance(t, str) and len(t) > 60 for c in controls if isinstance(c, list) for t in c):
+        bad.append('"controls": each part is at most 60 letters')
     if (tips or w.get("goal")) and "play" not in uses:
         bad.append('it has a "goal" or "tips", so "uses" needs "play"')
 
@@ -172,14 +189,16 @@ def problems(w, ours=False):
             if not (is_num(lo) and is_num(hi) and is_num(step) and lo < hi and 0 < step <= hi - lo):
                 bad.append(f"{at}: needs min, max and step that make sense")
                 continue
-            if not isinstance(s.get("unit", ""), str):
-                bad.append(f'{at}: "unit" is words')
+            if not isinstance(s.get("unit", ""), str) or len(s.get("unit", "")) > 12:
+                bad.append(f'{at}: "unit" is at most 12 letters')
         if kind in ("choice", "many"):
             opts = s.get("options")
             if not isinstance(opts, list) or len(opts) < 2 or any(
                     not (isinstance(o, dict) and set(o) == {"value", "label"} and isinstance(o["value"], str) and isinstance(o["label"], str)) for o in opts):
                 bad.append(f'{at}: needs at least two options such as {{"value": "calm", "label": "Calm"}}')
                 continue
+            if any(not 0 < len(o["label"]) <= 30 for o in opts) or len(opts) > 20:
+                bad.append(f"{at}: at most 20 options, each with a label of at most 30 letters")
             if len(set(values_of(s))) != len(opts):
                 bad.append(f"{at}: two options have the same value")
             if kind == "many" and not (isinstance(s.get("least", 0), int) and 0 <= s.get("least", 0) <= len(opts)):

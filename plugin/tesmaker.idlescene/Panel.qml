@@ -509,7 +509,7 @@ Panel {
         spacing: Style.space(4)
         Words { text: one.w.label || ""; font.bold: true; font.pixelSize: Style.font.title }
         Small { text: one.w.about || "" }
-        Small { visible: one.w.mine === true; text: "Made by " + (one.w.by || "you") }
+        Small { visible: one.w.mine === true; text: "Made by " + (one.w.by || "you") + ". " + ({ picture: "It is given a picture of your desktop.", shapes: "It is told where your words and windows are, not what they say." }[one.w.sees] || "It is told nothing about your desktop.") }
       }
 
       Flow {
@@ -883,6 +883,7 @@ Panel {
       implicitHeight: Math.max(nameText.implicitHeight, valueLabel.implicitHeight)
       Text {
         id: nameText
+        textFormat: Text.PlainText
         text: row.label
         color: root.bar.foreground
         font.family: root.bar.fontFamily
@@ -890,6 +891,7 @@ Panel {
       }
       Text {
         id: valueLabel
+        textFormat: Text.PlainText
         anchors.right: parent.right
         text: row.valueText
         color: root.bar.foreground

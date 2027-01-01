@@ -680,7 +680,8 @@ def prepare(scene, play, cfg, holes=None):
             visible.add(m["specialWorkspace"]["id"])
         which = {"number": len(screens), "count": len(monitors), "main": bool(m.get("focused", not screens))}
         if looks_at == "nothing":       # it has no use for the desktop, so nobody looks
-            screens[name] = {"w": lw, "h": lh, "holes": holes.get(name, []), "screen": which}
+            # the grid is for the snow that takes over if it fails
+            screens[name] = {"w": lw, "h": lh, "gw": round(lw / CELL), "gh": round(lh / CELL), "holes": holes.get(name, []), "screen": which}
             continue
         windows = []
         for c in clients:

@@ -58,7 +58,7 @@ ln -s "$PWD/plugin/tesmaker.idlescene" ~/.config/omarchy/plugins/
 omarchy plugin enable tesmaker.idlescene right
 ```
 
-Now **Start now** in the applet, or `scenesaver start snow` (or `wet` for Rain, `burrow` for Worms, `ants`),
+Now **Try it now** in the applet, or `scenesaver start snow` (or `wet` for Rain, `burrow` for Worms, `ants`),
 starts one. Esc leaves.
 
 **To have it come up by itself**, and to let the applet set the lock, screen-off and sleep times, also:
@@ -79,7 +79,7 @@ that it locks, before you rely on it. `scenesaver-power` writes the times into t
 **To undo:** `systemctl --user disable --now scenesaver-power.service`, `omarchy plugin disable tesmaker.idle`,
 `omarchy plugin disable tesmaker.idlescene`, delete the links and the service file, `omarchy restart shell`.
 
-**Lock screen stays lit** in the applet does nothing with Omarchy's own lock screen.
+**Once locked, dark after** in the applet does nothing with Omarchy's own lock screen.
 
 ## Update
 

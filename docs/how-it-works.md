@@ -269,7 +269,8 @@ A vivarium is a folder with a `vivarium.json`: what it is, its settings, looks a
 for a while. One that cannot be read is left out and named in `status` under `broken`.
 
 Ants and made ones also have a `scene.js`. It runs in the box (`box/`): a JavaScript engine with no
-files, programs or internet, given only what `sees` asks for, with a limit on time and memory. One
+files, programs or internet, given only what `sees` asks for, with a limit on time, on what it draws, and on
+its pictures and what it saves. The memory of its own variables has no limit. One
 that hangs or breaks is stopped and snow takes over; locking is the shell's and the launcher's
 business and goes on as always. The box is in the screensaver's own process, so it is no reason to
 trust a stranger's script.

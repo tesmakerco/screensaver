@@ -10,10 +10,12 @@
 #include <QPainterPath>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <cmath>
 
 namespace {
 constexpr int Side = 4096;              // longest side of a picture, px
 constexpr int MaxPics = 300, MaxTexts = 200, MaxSave = 256 * 1024;
+constexpr qint64 MaxPixels = 512ll * 1024 * 1024;      // of all its pictures together, bytes
 }
 
 Box::Box(QObject *parent) : QObject(parent) {
@@ -41,26 +43,41 @@ void Box::refuse(const QString &why) {
   m_ok = false;
 }
 
+// While one of these lives, the watchdog is on. Everything that may run a line of the
+// scene needs one: also reading a value it made, which can have a getter or a toString.
+struct Box::Watch {
+  Box &b;
+  Watch(Box &box, int ms) : b(box) {
+    { std::lock_guard l(b.m_lock); b.m_due = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms); b.m_watching = true; }
+    b.m_bell.notify_all();
+  }
+  ~Watch() {
+    { std::lock_guard l(b.m_lock); b.m_watching = false; }
+    b.m_bell.notify_all();
+  }
+};
+
 bool Box::settle(const QJSValue &v) {
-  if (m_js->isInterrupted()) { refuse("it stopped answering (a loop that never ends?)"); return false; }
+  const auto hung = [this] { if (m_js->isInterrupted()) refuse("it stopped answering (a loop that never ends?)"); return m_js->isInterrupted(); };
+  if (hung()) return false;
   if (!v.isError()) return true;
-  const int line = v.property("lineNumber").toInt();
-  const QString file = v.property("fileName").toString();
-  refuse(file.endsWith("scene.js") ? QString("scene.js line %1: %2").arg(line).arg(v.toString()) : [&] {
-    // the mistake is in the scene, though it was noticed in here
-    const auto at = QRegularExpression("scene\\.js:(\\d+)").match(v.property("stack").toString());
-    return at.hasMatch() ? QString("scene.js line %1: %2").arg(at.captured(1), v.toString()) : v.toString();
-  }());
+  QString file, what, stack; int line = 0;
+  {
+    Watch w(*this, 500);
+    line = v.property("lineNumber").toInt(); file = v.property("fileName").toString();
+    what = v.toString().left(400); stack = v.property("stack").toString();
+  }
+  if (hung()) return false;
+  if (file.endsWith("scene.js")) { refuse(QString("scene.js line %1: %2").arg(QString::number(line), what)); return false; }
+  // the mistake is in the scene, though it was noticed in here
+  const auto at = QRegularExpression("scene\\.js:(\\d+)").match(stack);
+  refuse(at.hasMatch() ? QString("scene.js line %1: %2").arg(at.captured(1), what) : what);
   return false;
 }
 
 QJSValue Box::run(QJSValue fn, const QJSValueList &args, int ms) {
-  { std::lock_guard l(m_lock); m_due = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms); m_watching = true; }
-  m_bell.notify_all();
-  const QJSValue out = fn.call(args);
-  { std::lock_guard l(m_lock); m_watching = false; }
-  m_bell.notify_all();
-  return out;
+  Watch w(*this, ms);
+  return fn.call(args);
 }
 
 bool Box::begin(const QString &folder, const QVariantMap &world, const QString &shot, const QString &savePath, quint32 seed) {
@@ -85,13 +102,11 @@ bool Box::begin(const QString &folder, const QVariantMap &world, const QString &
   }
   const QString code = QString::fromUtf8(scene.readAll());
   // evaluate() itself, so that a mistake names its line, with the same watch over it
-  { std::lock_guard l(m_lock); m_due = std::chrono::steady_clock::now() + std::chrono::seconds(5); m_watching = true; }
-  m_bell.notify_all();
-  const QJSValue loaded = m_js->evaluate(code, "scene.js");
-  { std::lock_guard l(m_lock); m_watching = false; }
-  m_bell.notify_all();
+  const QJSValue loaded = [&] { Watch w(*this, 5000); return m_js->evaluate(code, "scene.js"); }();
   if (!settle(loaded)) return false;
-  if (!m_js->globalObject().property("frame").isCallable()) { refuse("scene.js has no function frame(dt)"); return false; }
+  const bool draws = [&] { Watch w(*this, 500); return m_js->globalObject().property("frame").isCallable(); }();
+  if (!settle({})) return false;
+  if (!draws) { refuse("scene.js has no function frame(dt)"); return false; }
   return settle(run(m_begin, {QString::fromUtf8(QJsonDocument(w).toJson(QJsonDocument::Compact))}, 5000));
 }
 
@@ -100,11 +115,60 @@ bool Box::frame(double dt, double time, double takeover, bool canPlay, bool play
   m_now = time;
   const QJSValue n = run(m_frame, {dt, time, takeover, canPlay, playing}, 1500);
   if (!settle(n)) return false;
-  m_drawn = n.toInt();
-  const QByteArray raw = m_buffer.call().toVariant().toByteArray();
-  m_drawn = qMin(m_drawn, qsizetype(raw.size() / 4));
-  m_cmds.assign(reinterpret_cast<const float *>(raw.constData()), reinterpret_cast<const float *>(raw.constData()) + m_drawn);
+  QByteArray raw;
+  { Watch w(*this, 500); raw = m_buffer.call().toVariant().toByteArray(); }
+  if (!settle({})) return false;
+  m_drawn = n.isNumber() ? qBound(0, n.toInt(), int(raw.size() / 4)) : 0;
+  return take(reinterpret_cast<const float *>(raw.constData()), m_drawn, float(qBound(0.0, takeover * 2 - 1, 1.0)));
+}
+
+// What the scene wants drawn, looked through before anything uses it. prelude.js writes
+// it, but it runs beside the scene, so nothing in it is taken on trust: every command is
+// a known one and whole, every corner count and picture exists, every number is one.
+// Pieces of the desktop go as dark as the desktop does (`dusk`, the same sum as in
+// Box.qml), here, where a scene cannot leave it out.
+bool Box::take(const float *q, qsizetype n, float dusk) {
+  m_cmds.clear(); m_cmds.reserve(n);
+  const float *end = q + n;
+  const auto no = [this] { m_cmds.clear(); refuse("it drew something that makes no sense"); return false; };
+  while (q < end) {
+    if (!(q[0] >= float(Poly) && q[0] <= float(Tex))) return no();
+    const int op = int(q[0]); qsizetype len = op == Tex ? 16 : op == Line ? 10 : 9;
+    if (op == Poly) {
+      if (end - q < 7 || !(q[1] >= 3 && q[1] <= 400)) return no();
+      len = 7 + 2 * int(q[1]);
+    }
+    if (end - q < len) return no();
+    for (qsizetype i = 1; i < len; i++) if (!std::isfinite(q[i])) { m_cmds.clear(); refuse("it drew something with a number that is not one"); return false; }
+    const int pic = op == Tex && q[1] >= 0 && q[1] < float(m_pics.size()) ? int(q[1]) : -1;
+    if (op == Tex && pic < 0) return no();
+    float shown = op == Tex ? qBound(0.f, q[6], 1.f) : 1;
+    if (op == Tex && dusk > 0 && (pic == m_shotId || pic == m_plainId)) {
+      // black first, then the picture with less of itself
+      const float left = shown * (1 - dusk);
+      if (shown > 0) { m_cmds.insert(m_cmds.end(), {float(Poly), 4, 0, 0, 0, 0, left < 1 ? 1 - (1 - shown) / (1 - left) : 1}); for (int i = 8; i < 16; i++) m_cmds.push_back(qBound(-1e7f, q[i], 1e7f)); }
+      shown = left;
+    }
+    const size_t at = m_cmds.size();
+    m_cmds.push_back(float(op));
+    for (qsizetype i = 1; i < len; i++) m_cmds.push_back(qBound(-1e7f, q[i], 1e7f));
+    float *c = m_cmds.data() + at;
+    if (op == Poly) c[1] = float(int(q[1]));
+    if (op == Tex) { c[1] = float(pic); c[6] = shown; }
+    if (op == Line) c[5] = qMax(0.f, c[5]);
+    if (op == Disc || op == Glow || op == Ring) { c[3] = qMax(0.f, c[3]); c[4] = qMax(0.f, c[4]); }
+    q += len;
+  }
   return true;
+}
+
+// All its pictures together have a most, too.
+bool Box::fits(const QImage &im, int inPlaceOf) {
+  qint64 sum = im.sizeInBytes();
+  for (int i = 0; i < int(m_pics.size()); i++) if (i != inPlaceOf && i != m_shotId && i != m_plainId) sum += m_pics[i].image.sizeInBytes();
+  if (sum <= MaxPixels) return true;
+  m_js->throwError(QStringLiteral("its pictures are over 512 MB together"));
+  return false;
 }
 
 void Box::event(const QString &kind, const QVariant &a, const QVariant &b, const QVariant &c) {
@@ -131,10 +195,12 @@ QJSValue Box::text(const QString &what, int px, double r, double g, double b) {
   QImage im(qBound(1, qCeil(m.horizontalAdvance(what)) + 2, Side), qBound(1, qCeil(m.height()), Side), QImage::Format_ARGB32_Premultiplied);
   im.fill(Qt::transparent);
   { QPainter p(&im); p.setRenderHint(QPainter::TextAntialiasing); p.setFont(font); p.setPen(c); p.drawText(QPointF(1, m.ascent()), what); }
+  const int old = m_texts < MaxTexts ? -1 : m_named.value(QString("\n%1").arg(m_texts % MaxTexts));
+  if (!fits(im, old)) return {};
   // a clock writes something new every second: the oldest writing makes room
   int id;
   if (m_texts < MaxTexts) { id = int(m_pics.size()); m_pics.push_back({im, 1}); m_named.insert(QString("\n%1").arg(m_texts), id); }
-  else { id = m_named.value(QString("\n%1").arg(m_texts % MaxTexts)); m_textAt.removeIf([id](auto it) { return it.value() == id; }); m_pics[id].image = im; m_pics[id].version++; }
+  else { id = old; m_textAt.removeIf([id](auto it) { return it.value() == id; }); m_pics[id].image = im; m_pics[id].version++; }
   m_texts++;
   m_textAt.insert(key, id);
   return sized(id);
@@ -152,6 +218,7 @@ QJSValue Box::image(const QString &name) {
   if (!s.isValid() || s.width() > Side || s.height() > Side) { m_js->throwError(name + " cannot be read, or is over 4096 px"); return {}; }
   const QImage im = r.read().convertToFormat(QImage::Format_ARGB32_Premultiplied);
   if (im.isNull()) { m_js->throwError(name + " cannot be read"); return {}; }
+  if (!fits(im, -1)) return {};
   m_named.insert(name, int(m_pics.size()));
   m_pics.push_back({im, 1});
   return sized(int(m_pics.size()) - 1);
@@ -197,11 +264,13 @@ int Box::pixels(const QString &name, int w, int h, const QByteArray &data, int o
   }
   const QString key = "\t" + name;
   int id = m_named.value(key, -1);
+  const QImage im = QImage(reinterpret_cast<const uchar *>(data.constData()) + offset, w, h, w * 4, QImage::Format_RGBA8888).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+  if (!fits(im, id)) return -1;
   if (id < 0) {
     if (m_pics.size() >= MaxPics) { m_js->throwError(QStringLiteral("too many pictures")); return -1; }
     id = int(m_pics.size()); m_pics.push_back({}); m_named.insert(key, id);
   }
-  m_pics[id].image = QImage(reinterpret_cast<const uchar *>(data.constData()) + offset, w, h, w * 4, QImage::Format_RGBA8888).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+  m_pics[id].image = im;
   m_pics[id].version++;
   return id;
 }

@@ -142,8 +142,8 @@ void WallpaperBox::build() {
   const auto &cmds = m_box.commands();
   const float *q = cmds.data(), *end = q + cmds.size();
   auto shapes = [&]() -> void { if (m_runs.empty() || m_runs.back().pic >= 0 || m_runs.back().count > 60000) { Run r; r.from = int(m_verts.size()); m_runs.push_back(r); } };
-  while (q < end) {
-    const int op = int(*q);
+  while (q < end && m_verts.size() < 6000000) {      // far past what can be drawn in time
+    const int op = int(*q);      // every command was looked through in Box::take
     if (op != Box::Tex) shapes();
     switch (op) {
       case Box::Poly: { const int k = int(q[1]); ink.poly(q + 7, k, q[2] > 0, q + 3); q += 7 + k * 2; break; }

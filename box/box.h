@@ -14,7 +14,8 @@ class QPainter;
 // A wallpaper somebody made, running in a box of its own: a plain JavaScript engine
 // with nothing in it but the language, `w`, `draw` and a few helpers (prelude.js).
 // No files but the pictures beside its scene.js, no network, no programs, no clipboard.
-// One that stops answering is stopped.
+// One that stops answering is stopped, and what it wants drawn is looked through first.
+// There is no limit on the memory its own variables use.
 class Box : public QObject {
   Q_OBJECT
 public:
@@ -46,7 +47,10 @@ public:
   Q_INVOKABLE uint seed() const { return m_seed; }
 
 private:
+  struct Watch;
   bool settle(const QJSValue &v);
+  bool take(const float *from, qsizetype n, float dusk);
+  bool fits(const QImage &im, int inPlaceOf);
   QJSValue run(QJSValue fn, const QJSValueList &args, int ms);
   void refuse(const QString &why);
   QJSValue sized(int id);

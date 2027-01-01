@@ -10,6 +10,10 @@ cp -r $O/Commons $O/Ui $T/q/; cp "${1:-$B/../../plugin/tesmaker.idlescene/Panel.
 # the popup needs a compositor: a plain item takes its place
 printf '%s\n' 'import QtQuick' 'Item { default property alias content: box.data; property var anchorItem; property var owner; property var bar; property bool open; property var focusTarget; property real contentWidth: 360; property real contentHeight; function fittedContentWidth(w) { return w } function fittedContentHeight(h) { return h } Item { id: box; width: 360; height: 900 } }' > $T/q/Ui/KeyboardPanel.qml
 ln -s $B/../../bin/scenesaver $T/home/.local/bin/scenesaver
+# one that somebody made
+mkdir -p $T/home/.local/share/scenesaver/vivariums/made
+echo 'function frame() { draw.clear("#000000") }' > $T/home/.local/share/scenesaver/vivariums/made/scene.js
+echo '{"format": 1, "name": "Made", "about": "A test.", "by": "someone", "sees": "picture"}' > $T/home/.local/share/scenesaver/vivariums/made/vivarium.json
 cat > $T/q/shell.qml <<'Q'
 import QtQuick
 import Quickshell
@@ -67,6 +71,8 @@ ShellRoot {
       var war = test.find(applet, function(i) { return i && i.visible && i.text === "War" && i.clicked !== undefined && i.iconSpinning !== undefined })
       if (war) war.clicked(); else check("Burrow's page has its looks", "no", "yes")
       applet.tune("burrow", "speed", 8)
+      applet.page = "made"
+      check("it says what somebody's vivarium is given", !!test.find(applet, function(i) { return i && i.visible && i.text === "Made by someone. It is given a picture of your desktop." }), true)
       // how to play is there for the one picked, season too, and not for the plain desktop
       applet.page = "away"; applet.cfg = Object.assign({}, applet.cfg, { pluggedShow: "burrow" })
       function button(t) { return test.find(applet, function(i) { return i && i.visible && i.text === t && i.clicked !== undefined && i.iconSpinning !== undefined }) }

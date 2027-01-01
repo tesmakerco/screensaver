@@ -54,9 +54,9 @@ The folder's name is its id. Changing it later loses the settings people picked.
 | `name` | At most 24 letters. |
 | `about` | One or two plain sentences, at most 140 letters. Say what happens, and what you can do. |
 | `start` | `quiet`: it begins on top of the desktop, which stays in view until you cover it. `open`: it fills the screen from the first moment, so call `draw.clear` in every frame. |
-| `sees` | How much of the desktop it is given. `nothing`, `shapes` (where the words and windows are, not what they say) or `picture` (also the picture of the desktop). Ask for the least that works; the applet tells people which it is. |
+| `sees` | How much of the desktop it is given. `nothing`, `shapes` (where the words and windows are, not what they say) or `picture` (also the picture of the desktop). Ask for the least that works; its page in the applet tells people which it is. |
 | `uses` | `takeover` if it slowly takes the screen over, so the shared takeover speed shows on its page. `play` if somebody can play with it. Both, one or `[]`. |
-| `controls` | What to press, in pairs, at most 10. Needed with `play`, and only then. |
+| `controls` | What to press, in pairs, at most 10, each part at most 60 letters. Needed with `play`, and only then. |
 | `goal`, `tips` | The rest of its **How to play**, which the applet shows with the controls. `goal`: what you are trying to do, one line of at most 90 letters. `tips`: at most 6 lines of at most 100 letters, only what you could not guess. |
 | `settings` | At most 16. Three to six is better. See below. |
 | `looks` | Named sets of settings, such as Gentle or Blizzard. One press in the applet. Settings a look leaves out go to their defaults. |
@@ -131,7 +131,7 @@ things cover earlier ones.
 | `draw.shape([x, y, x, y, ...], color, alpha)` | Filled, at most 400 corners. |
 | `draw.text(text, x, y, high, color, alpha, align)` | `y` is the middle. `align` is `"left"`, `"middle"` or `"right"`. |
 | `draw.image("moth.png", x, y, wide, high, alpha, turn)` | A png or jpg next to scene.js. |
-| `draw.screen(sx, sy, sw, sh, x, y, wide, high, alpha, turn)` | A piece of the desktop, put somewhere else. With `quiet` it darkens along with the desktop. Needs `picture`. |
+| `draw.screen(sx, sy, sw, sh, x, y, wide, high, alpha, turn)` | A piece of the desktop, put somewhere else. It goes dark in the second half of the takeover, as the desktop does. Needs `picture`. |
 | `draw.wipe(x, y, wide, high, alpha)` | That place with its writing gone: lay it over a word to make the word disappear. Needs `picture`. |
 | `draw.pixels(name, across, down, data, x, y, wide, high, smooth)` | Your own grid of pixels: a `Uint8ClampedArray`, four numbers each. Good for smoke, sand, water. |
 | `draw.at(x, y, turn, size, function () { ... })` | Draws what is inside moved, turned and resized. |
@@ -158,7 +158,8 @@ Also there: `random()`, `random(most)`, `random(least, most)`, `pick(list)`, `mi
 
 It runs in a closed box: no internet, no files but the pictures in its own folder, no programs,
 no clipboard, no typing that was not meant for it. One that hangs or breaks is taken down and
-the screen is left as it was; locking still works. One that `sees` the `picture` has no way to
+snow takes over; locking still works. There are limits on how long it may think, how much it may draw
+and how big its pictures and what it saves may be, but not on the memory its variables use. One that `sees` the `picture` has no way to
 send it anywhere. The box is part of the screensaver itself, not a program of its own, so still
 read `scene.js` before you run one from somebody you don't know.
 

@@ -315,6 +315,7 @@ ShellRoot {
           Text {
             id: pillText
             anchors.centerIn: parent
+            textFormat: Text.PlainText      // a vivarium's own words: never markup, which could fetch a picture
             text: (sceneLoader.item && sceneLoader.item.hint ? sceneLoader.item.hint + "      " : "") + "Leave  ·  Esc"
             color: Qt.rgba(1, 1, 1, 0.82)
             font.pixelSize: 13
