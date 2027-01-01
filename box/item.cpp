@@ -14,6 +14,7 @@ struct P { float x, y; };
 struct Ink {
   std::vector<Vertex> &out;
   float soft;
+  qint64 left = 40000000;      // how long it may look for ears in one frame: past that, shapes are cut roughly
   Vertex at(P p, const float *c, float k) const {
     const float a = qBound(0.f, c[3], 1.f) * k;
     auto q = [a](float v) { return uchar(qBound(0.f, v, 1.f) * a * 255 + 0.5f); };
@@ -77,10 +78,11 @@ struct Ink {
     std::vector<int> v(n); for (int i = 0; i < n; i++) v[i] = i;
     // cut off ears until three corners are left
     int stuck = 0, i = 0;
-    while (v.size() > 3 && stuck < int(v.size())) {
+    while (v.size() > 3 && stuck < int(v.size()) && left > 0) {
       const int m = int(v.size()); i %= m;
       const P a = p[v[(i + m - 1) % m]], b = p[v[i]], c = p[v[(i + 1) % m]];
       bool ear = side(a, b, c) > 0;
+      left -= m;
       for (int k = 0; k < m && ear; k++) { const P q = p[v[k]]; if (k == i || k == (i + 1) % m || k == (i + m - 1) % m) continue; if (side(a, b, q) >= 0 && side(b, c, q) >= 0 && side(c, a, q) >= 0) ear = false; }
       if (!ear) { i++; stuck++; continue; }
       tri(a, b, c, t, 1, 1, 1); v.erase(v.begin() + i); stuck = 0;

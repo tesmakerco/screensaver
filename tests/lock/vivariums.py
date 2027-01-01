@@ -4,6 +4,7 @@ With the box built (box/build.sh) also that scripts that hang or pry are stopped
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,7 +35,7 @@ def says(change, word):
     w = json.loads(json.dumps(base))
     change(w)
     got = W.problems(w)
-    check(f"refuses {word}", any(word in line for line in got) or got)
+    check(f"refuses {word}, and says why ({got})", any(word in line for line in got))
 
 
 check("a right one", W.problems(base), [])
@@ -81,6 +82,21 @@ with tempfile.TemporaryDirectory() as home:
     got = json.loads(run("status").stdout)
     check("it is in the applet", "my-test" in [s["id"] for s in got["scenes"]])
     check("the broken one is named", [b["id"] for b in got["broken"]], ["odd"])
+    # no links: in a folder from somebody else they could point anywhere
+    linked = folder.parent / "linked"
+    (folder / "preview.png").write_bytes(b"x")
+    for name in ("scene.js", "vivarium.json", "preview.png"):
+        shutil.copytree(folder, linked)
+        (linked / name).unlink()
+        (linked / name).symlink_to(folder / name)
+        check(f"a linked {name} is refused", W.read(linked)[0], None)
+        if name == "scene.js" and W.CHECKER.is_file():
+            check("by the box as well", b"only a link" in subprocess.run([str(W.CHECKER), str(linked), "--seconds", "1"], capture_output=True).stdout)
+        shutil.rmtree(linked)
+    (folder / "preview.png").unlink()
+    linked.symlink_to(folder)
+    check("a linked folder is refused", "linked" in [b["id"] for b in json.loads(run("status").stdout)["broken"]])
+    linked.unlink()
     run("look", "snow", "Blizzard")
     run("tune", "snow", "speed", "4")
     snow = next(s for s in json.loads(run("status").stdout)["scenes"] if s["id"] == "snow")
@@ -124,6 +140,9 @@ with tempfile.TemporaryDirectory() as home:
             (folder / "scene.js").write_text("// many glow mood grass\nvar Real = Float32Array\n" + grab % code + "Float32Array = function () { throw 1 }; Real.prototype.set = function () { throw 1 }\nfunction frame() { " + grow + " }")
             said = run("check", "my-test", "--seconds", "1")
             check(f"{name} is stopped, and does no harm", [said.returncode, "it drew something" in said.stdout, "crashed" in said.stdout], [1, True, False])
+        (folder / "vivarium.json").write_text(json.dumps({**told, "sees": "nothing"}))
+        (folder / "scene.js").write_text("// many glow mood grass takeover\nfunction frame() { draw.clear('#000000'); w.videos.length }")
+        check("one that sees nothing cannot ask about videos", "w.videos" in run("check", "my-test", "--seconds", "1").stdout)
         for name, code in {"never stops telling what is wrong": "function frame() { var e = new Error('x'); e.toString = function () { while (true) {} }; Object.defineProperty(e, 'stack', { get: e.toString }); throw e }",
                            "never stops handing over": "Object.defineProperty(Object.getPrototypeOf(Float32Array.prototype), 'buffer', { get: function () { while (true) {} } })\nfunction frame() { draw.clear('#000000') }",
                            "has too many pictures": "var a = new Uint8ClampedArray(2048 * 2048 * 4)\nfunction frame() { for (var i = 0; i < 40; i++) draw.pixels('p' + i, 2048, 2048, a, 0, 0, 9, 9) }",

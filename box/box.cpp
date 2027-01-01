@@ -82,7 +82,9 @@ QJSValue Box::run(QJSValue fn, const QJSValueList &args, int ms) {
 
 bool Box::begin(const QString &folder, const QVariantMap &world, const QString &shot, const QString &savePath, quint32 seed) {
   m_folder = folder; m_shot = shot; m_words = world["words"].toList(); m_size = QPointF(qMax(1.0, world["width"].toDouble()), qMax(1.0, world["height"].toDouble())); m_savePath = savePath; m_seed = seed;
-  QFile pre(":/box/prelude.js"), scene(QDir(folder).filePath("scene.js"));
+  const QFileInfo file(QDir(folder).filePath("scene.js"));
+  if (file.isSymLink() || !file.isFile()) { refuse("there is no scene.js, or it is only a link to one"); return false; }
+  QFile pre(":/box/prelude.js"), scene(file.filePath());
   if (!pre.open(QIODevice::ReadOnly)) { refuse("the box itself is broken: no prelude"); return false; }
   if (!scene.open(QIODevice::ReadOnly)) { refuse("there is no scene.js"); return false; }
   if (scene.size() > 2 * 1024 * 1024) { refuse("scene.js is over 2 MB"); return false; }

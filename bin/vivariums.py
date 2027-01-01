@@ -235,8 +235,12 @@ def problems(w, ours=False):
 
 
 def read(folder, ours=False):
-    """(vivarium, problems) from a folder. Never raises."""
+    """(vivarium, problems) from a folder. Never raises. Follows no links: one from
+    somebody else could point at any file of yours."""
     folder = Path(folder)
+    links = [str(p.name) for p in (folder, *(folder / n for n in ("vivarium.json", "scene.js", "preview.jpg", "preview.png"))) if p.is_symlink()]
+    if links:
+        return None, [f"{links[0]} is a link. Put the real one there"]
     try:
         path = folder / "vivarium.json"
         if path.stat().st_size > 200_000:
@@ -417,8 +421,8 @@ def check(target, seconds=30, play=None, picture=None, sets=(), look=None, speed
         lines.append('NO  "uses" says takeover, but scene.js never looks at w.takeover')
     if w["sees"] != "picture" and re.search(r"draw\.(screen|wipe)\b", code):
         lines.append('NO  scene.js uses draw.screen or draw.wipe, so "sees" has to be "picture"')
-    if w["sees"] == "nothing" and re.search(r"\bw\.(words|windows)\b", code):
-        lines.append('NO  scene.js looks at w.words or w.windows, so "sees" has to be "shapes"')
+    if w["sees"] == "nothing" and re.search(r"\bw\.(words|windows|videos)\b", code):
+        lines.append('NO  scene.js looks at w.words, w.windows or w.videos, so "sees" has to be "shapes"')
     if not CHECKER.is_file():
         return lines + ["NO  it cannot be run here: box/build.sh has not been run"], False
     values = {s["id"]: s["default"] for s in w["settings"]}

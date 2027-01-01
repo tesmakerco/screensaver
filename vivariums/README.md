@@ -156,7 +156,7 @@ Also there: `random()`, `random(most)`, `random(least, most)`, `pick(list)`, `mi
 
 ## What it cannot do
 
-It runs in a closed box: no internet, no files but the pictures in its own folder, no programs,
+It runs in a closed box: no internet, no files but the pictures in its own folder and what it saved itself, no programs,
 no clipboard, no typing that was not meant for it. One that hangs or breaks is taken down and
 snow takes over; locking still works. There are limits on how long it may think, how much it may draw
 and how big its pictures and what it saves may be, but not on the memory its variables use. One that `sees` the `picture` has no way to

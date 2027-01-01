@@ -32,7 +32,7 @@ scenesaver start night-garden
 ```
 
 Read the `scene.js` of one you got from somebody else before you run it. It runs in a closed box without
-internet or files, but that box is part of the screensaver's own process.
+internet, and gets at no files but its own, but that box is part of the screensaver's own process.
 
 ## What it needs
 
